@@ -1,0 +1,369 @@
+// REYBOT — the terminal's own small server. It serves `dist/` and runs the two
+// things that need a secret: the Gemini proxy and the Telegram command centre.
+// Every key lives in this process's environment, never in the page and never in
+// a log line. It also runs the 24/7 paper runtime headless, so the roles and
+// the paper book work while no browser is open.
+//
+//   GET  /healthz             -> container health, uptime, mode, slots, roles
+//   GET  /api/agents/status   -> 14-role telemetry and dynamic weights
+//   GET  /api/gemini/status   -> { keys_present, model, slots: [{ id, has_key }] }
+//   POST /api/gemini/generate -> { model, body } forwarded; the provider's JSON
+//                                 answer comes back unchanged, with its status
+//
+// The four slots rotate: 400/401/403 marks a slot INVALID and the next one takes
+// over; 429/503 cools the slot for its Retry-After window and the router falls
+// back to the deterministic provider instead of retrying.
+
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { basename, extname, join, resolve, sep } from 'node:path';
+import { clock } from './clock.mjs';
+import { resolveMode, redact } from './exchange.mjs';
+import { PaperRuntime } from './runtime.mjs';
+import { TelegramWorker } from './telegram.mjs';
+
+const ROOT = resolve(process.cwd(), 'dist');
+const PORT = Number(process.env.PORT) || 8080;
+const HOST = '0.0.0.0';
+const SLOT_ENVS = ['GEMINI_API_KEY_1', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4'];
+const MODEL_ENV = 'GEMINI_MODEL_LITE';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const PROVIDER = 'https://generativelanguage.googleapis.com/v1beta';
+const PROVIDER_TIMEOUT = 15000;
+const FAILOVER_CODES = new Set([400, 401, 403]);
+const COOLDOWN_CODES = new Set([429, 503]);
+const COOLDOWN_DEFAULT_MS = 60000;
+const MAX_BODY = 64 * 1024;
+
+const MODEL = String(process.env[MODEL_ENV] || '').trim() || DEFAULT_MODEL;
+
+/* a container may hand the name over as written, in lower case, or with the
+   quotes a form kept: the bare value is what is stored, and `present` says
+   whether the name exists at all — a defined-but-empty variable is not a key */
+function envValue(name) {
+  const direct = process.env[name];
+  const lower = process.env[name.toLowerCase()];
+  const raw = direct !== undefined ? direct : (lower !== undefined ? lower : '');
+  let text = String(raw).trim();
+  const first = text.charAt(0);
+  if ((first === '"' || first === "'") && text.charAt(text.length - 1) === first) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+const slots = SLOT_ENVS.map((env, index) => {
+  const key = envValue(env);
+  return {
+    id: 'SLOT_' + (index + 1), env, key,
+    present: process.env[env] !== undefined || process.env[env.toLowerCase()] !== undefined,
+    state: key ? 'READY' : 'EMPTY', cooldownUntil: 0
+  };
+});
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon'
+};
+
+function send(res, status, body, type, extra) {
+  const headers = Object.assign({ 'content-type': type, 'cache-control': 'no-store' }, extra || {});
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+function sendJSON(res, status, obj, extra) {
+  send(res, status, JSON.stringify(obj), 'application/json; charset=utf-8', extra);
+}
+
+function readableSlots() {
+  const now = clock.nowMs();
+  for (const slot of slots) {
+    if (slot.state === 'COOLDOWN' && now >= slot.cooldownUntil) {
+      slot.state = slot.key ? 'READY' : 'EMPTY';
+      slot.cooldownUntil = 0;
+    }
+  }
+  return slots.filter((slot) => slot.state === 'READY' && !!slot.key);
+}
+
+function statusPayload() {
+  const ready = readableSlots();
+  return {
+    keys_present: ready.length,
+    env_seen: slots.filter((slot) => slot.present).length,
+    model: MODEL,
+    slots: slots.map((slot) => ({
+      id: slot.id,
+      has_key: !!slot.key,
+      present: slot.present,
+      state: slot.state,
+      cooldown_ms: slot.state === 'COOLDOWN' ? Math.max(0, slot.cooldownUntil - clock.nowMs()) : 0
+    }))
+  };
+}
+
+function readJSON(req) {
+  return new Promise((done, fail) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) { fail(new Error('BODY TOO LARGE')); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try { done(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch (e) { fail(new Error('INVALID JSON')); }
+    });
+    req.on('error', () => fail(new Error('REQUEST FAILED')));
+  });
+}
+
+async function callProvider(slot, model, body) {
+  const url = PROVIDER + '/models/' + encodeURIComponent(model) + ':generateContent';
+  const ctl = new AbortController();
+  const timer = setTimeout(() => { try { ctl.abort(); } catch (e) { /* ignore */ } }, PROVIDER_TIMEOUT);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': slot.key },
+      body: JSON.stringify(body),
+      signal: ctl.signal
+    });
+    const status = Number(res.status) || 0;
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (e) { json = null; }
+    if (res.ok && json) return { ok: true, status, body: json };
+    const after = Number(res.headers.get('retry-after'));
+    return {
+      ok: false, status, reason: 'HTTP ' + status,
+      cooldownMs: Number.isFinite(after) && after > 0 ? after * 1000 : COOLDOWN_DEFAULT_MS
+    };
+  } catch (e) {
+    return { ok: false, status: 0, reason: redact(String((e && e.message) || e)), cooldownMs: COOLDOWN_DEFAULT_MS };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function generate(req, res) {
+  let payload = null;
+  try { payload = await readJSON(req); }
+  catch (e) { sendJSON(res, 400, { error: String((e && e.message) || e) }); return; }
+  const model = String((payload && payload.model) || '').trim() || MODEL;
+  const body = payload && payload.body && typeof payload.body === 'object' ? payload.body : null;
+  if (!body) { sendJSON(res, 400, { error: 'MISSING_BODY' }); return; }
+  const ready = readableSlots();
+  if (!ready.length) { sendJSON(res, 503, { error: 'NO_KEY_AVAILABLE' }); return; }
+  for (const slot of ready) {
+    const answer = await callProvider(slot, model, body);
+    if (answer.ok) { sendJSON(res, 200, answer.body); return; }
+    if (FAILOVER_CODES.has(answer.status)) {
+      slot.state = 'INVALID';
+      console.error('MODEL ROUTER ' + slot.id + ' INVALID — ' + answer.reason);
+      continue;
+    }
+    if (COOLDOWN_CODES.has(answer.status)) {
+      slot.state = 'COOLDOWN';
+      slot.cooldownUntil = clock.nowMs() + answer.cooldownMs;
+      console.error('MODEL ROUTER ' + slot.id + ' COOLDOWN ' +
+        Math.round(answer.cooldownMs / 1000) + 's — ' + answer.reason);
+      sendJSON(res, 429, { error: 'PROVIDER_COOLDOWN' },
+        { 'retry-after': String(Math.max(1, Math.round(answer.cooldownMs / 1000))) });
+      return;
+    }
+    sendJSON(res, 502, { error: answer.reason });
+    return;
+  }
+  sendJSON(res, 503, { error: 'NO_KEY_AVAILABLE' });
+}
+
+async function serveStatic(req, res, pathname) {
+  let path = pathname;
+  if (path === '/' || path === '') path = '/index.html';
+  let file = '';
+  try { file = resolve(join(ROOT, decodeURIComponent(path))); }
+  catch (e) { send(res, 404, 'NOT FOUND', 'text/plain; charset=utf-8'); return; }
+  const inside = file === ROOT || file.indexOf(ROOT + sep) === 0;
+  if (!inside || basename(file).charAt(0) === '.') {
+    send(res, 404, 'NOT FOUND', 'text/plain; charset=utf-8');
+    return;
+  }
+  let buf = null;
+  try { buf = await readFile(file); }
+  catch (e) { send(res, 404, 'NOT FOUND', 'text/plain; charset=utf-8'); return; }
+  send(res, 200, buf, TYPES[extname(file).toLowerCase()] || 'application/octet-stream');
+}
+
+/* ---------------------------------------------------------------- runtime */
+
+const runtime = new PaperRuntime({
+  clock,
+  log: (level, text) => console.log('[RB ' + String(level).toUpperCase() + '] ' + redact(text))
+});
+
+const telegram = new TelegramWorker({
+  clock,
+  token: process.env.TELEGRAM_BOT_TOKEN,
+  chatId: process.env.TELEGRAM_CHAT_ID,
+  runtime,
+  log: (level, text) => console.log('[TG ' + String(level).toUpperCase() + '] ' + redact(text))
+});
+
+/* proactive alerts: startup, a paper entry and exit, a cooldown and a halt.
+   No message carries a key, a token or a full account id. */
+runtime.onEvent = (kind, payload) => {
+  const head = '<b>REYBOT · ' + String(kind).toUpperCase().replace(/_/g, ' ') + '</b>';
+  if (kind === 'startup') {
+    telegram.send(head + '\nPAPER ONLY · LIVE EXECUTION DISABLED · ' + telegram.commands.join(' '));
+    return;
+  }
+  if (kind === 'entry-open' && payload && payload.order) {
+    const o = payload.order;
+    telegram.send(head + '\n' + o.symbol + ' · ' + String(o.side).toUpperCase() + ' · QTY ' +
+      Number(o.qty).toFixed(6) + ' · ENTRY ' + Number(o.entry).toFixed(4) +
+      ' · STOP ' + Number(o.stop).toFixed(4) + '\nPAPER ORDER · NO REAL FUNDS');
+    return;
+  }
+  if (kind === 'entry-close' && payload && payload.trade) {
+    const t = payload.trade;
+    telegram.send(head + '\n' + t.symbol + ' · ' + String(t.side).toUpperCase() + ' · P&amp;L ' +
+      (Number(t.pnl) >= 0 ? '+' : '') + Number(t.pnl).toFixed(4) + ' USDT · ' + t.reason +
+      '\nEQUITY ' + Number(payload.equity).toFixed(2) + ' USDT');
+    return;
+  }
+  if (kind === 'emergency') {
+    telegram.send(head + '\n' + String((payload && payload.reason) || 'HALT') +
+      ' · PAPER POSITIONS CLOSED · NEW ORDERS BLOCKED');
+    return;
+  }
+  if (kind === 'degraded') {
+    const errors = (payload && payload.errors) || [];
+    telegram.send(head + '\n' + (errors.slice(0, 3).join('\n') || 'NO MARKET DATA'));
+  }
+};
+
+const server = createServer((req, res) => {
+  const raw = String(req.url || '/');
+  const pathname = raw.split('?')[0];
+  if (pathname === '/healthz' || pathname === '/api/healthz') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const status = runtime.status();
+    const gemini = statusPayload();
+    const mode = resolveMode(process.env);
+    const healthy = !status.locked && !status.halted && status.running;
+    sendJSON(res, healthy ? 200 : 503, {
+      status: healthy ? 'ok' : 'degraded',
+      service: 'reybot',
+      mode: mode.mode,
+      trading_mode: 'PAPER_ONLY',
+      live: false,
+      live_armed: false,
+      policy_id: status.policy_id,
+      uptime_ms: status.uptime_ms,
+      equity: status.equity,
+      day_start: status.day_start,
+      roles: { active: status.active_roles, total: status.total_roles },
+      gemini: { keys_present: gemini.keys_present, model: gemini.model, slots: gemini.slots },
+      telegram: { configured: telegram.enabled, running: telegram.running, sent: telegram.sent },
+      halted: status.halted,
+      halt_reason: status.halt_reason,
+      locked: status.locked,
+      lock_reason: status.lock_reason,
+      errors: status.last_error ? [status.last_error] : []
+    });
+    return;
+  }
+  if (pathname === '/api/agents/status') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const status = runtime.status();
+    const gemini = statusPayload();
+    sendJSON(res, 200, {
+      mode: status.mode,
+      trading_mode: 'PAPER_ONLY',
+      live: false,
+      live_armed: false,
+      policy_id: status.policy_id,
+      as_of: new Date(clock.nowMs()).toISOString(),
+      paused: status.paused,
+      halted: status.halted,
+      roles: status.roles,
+      active_roles: status.active_roles,
+      total_roles: status.total_roles,
+      weights: status.weights,
+      equity: status.equity,
+      trades: status.trades,
+      wins: status.wins,
+      gemini: {
+        label: gemini.keys_present ? 'GEMINI_LITE_READY' : 'GEMINI_KEYS_EMPTY',
+        keys_present: gemini.keys_present,
+        model: gemini.model,
+        slots: gemini.slots
+      }
+    });
+    return;
+  }
+  if (pathname === '/api/gemini/status') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    sendJSON(res, 200, statusPayload());
+    return;
+  }
+  if (pathname === '/api/gemini/generate') {
+    if (req.method !== 'POST') { sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' }); return; }
+    generate(req, res).catch((err) => {
+      sendJSON(res, 500, { error: redact(String((err && err.message) || err)) });
+    });
+    return;
+  }
+  serveStatic(req, res, pathname).catch(() => {
+    send(res, 500, 'SERVER ERROR', 'text/plain; charset=utf-8');
+  });
+});
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log('REYBOT SERVER · ' + signal + ' · FLUSHING STATE');
+  telegram.stop();
+  try { await runtime.stop(); }
+  catch (e) { console.error('REYBOT SERVER · FLUSH FAILED — ' + redact(String((e && e.message) || e))); }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGINT', () => { shutdown('SIGINT'); });
+process.on('SIGTERM', () => { shutdown('SIGTERM'); });
+
+server.listen(PORT, HOST, () => {
+  const ready = readableSlots().length;
+  const seen = slots.filter((slot) => slot.present).length;
+  console.log('REYBOT SERVER · ' + HOST + ':' + PORT + ' · ' + ready + '/' + slots.length +
+    ' KEY(S) · ' + seen + ' ENV NAME(S) DEFINED · ' + MODEL + ' · LIVE EXECUTION DISABLED');
+  runtime.start().then((status) => {
+    if (status && status.locked) {
+      console.error('REYBOT SERVER · PAPER RUNTIME LOCKED — ' + status.lock_reason);
+      return null;
+    }
+    return telegram.start();
+  }).catch((e) => {
+    console.error('REYBOT SERVER · STARTUP FAILED — ' + redact(String((e && e.message) || e)));
+  });
+});

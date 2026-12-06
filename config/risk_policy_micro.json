@@ -1,0 +1,37 @@
+{
+  "policy_id": "axon-micro-300k-idr-v1",
+  "mode": "PAPER_ONLY",
+  "live_execution_enabled": false,
+  "account": {
+    "base_currency": "USDT",
+    "initial_equity": "18.50",
+    "approx_idr_reference": "300000"
+  },
+  "position_sizing": {
+    "min_order_notional": "5.10",
+    "max_order_notional": "6.00",
+    "max_portfolio_exposure_pct": "35.0",
+    "max_concurrent_positions": 1,
+    "max_open_orders": 1
+  },
+  "leverage_and_margin": {
+    "default_leverage": "1.0",
+    "max_leverage": "2.0",
+    "margin_mode": "ISOLATED_ONLY"
+  },
+  "loss_safeguards": {
+    "max_risk_per_trade_usd": "0.28",
+    "max_daily_loss_usd": "0.92",
+    "max_total_drawdown_pct": "15.0",
+    "post_loss_cooldown_seconds": 5400,
+    "max_trades_per_day": 3
+  },
+  "execution_quality_gates": {
+    "allowed_instruments": ["BTC-USDT", "ETH-USDT", "SOL-USDT"],
+    "max_spread_bps": "8.0",
+    "max_estimated_slippage_bps": "5.0",
+    "min_expected_net_edge_bps": "45.0",
+    "signal_ttl_seconds": 180,
+    "fail_closed_on_stale_data": true
+  }
+}

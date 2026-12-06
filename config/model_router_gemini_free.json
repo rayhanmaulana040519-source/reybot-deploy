@@ -1,0 +1,86 @@
+{
+  "router_policy_id": "reybot-gemini-4key-flash-lite-v1",
+  "schema_version": "1.0.0",
+  "mode": "FREE_TIER",
+  "enforce_free_tier_only": true,
+  "note": "Four Gemini free-tier key slots for three optional reasoning roles. A model summary is never a trade, never a risk decision and never a live order; the eleven other roles stay DETERMINISTIC_ONLY.",
+  "budget": {
+    "currency": "USD",
+    "monthly_usd": "0.00",
+    "per_call_usd": "0.00",
+    "enforced": true,
+    "reason": "FREE TIER ONLY — A BILLABLE CALL IS NEVER SENT"
+  },
+  "fallback_order": ["gemini_flash_lite_pool", "deterministic_local"],
+  "request": {
+    "timeout_ms": 12000,
+    "default_cooldown_seconds": 60,
+    "default_max_output_tokens": 800,
+    "endpoint": "/models/{model}:generateContent"
+  },
+  "providers": [
+    {
+      "id": "gemini_flash_lite_pool",
+      "tier": 1,
+      "kind": "hosted_model",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "auth": {
+        "header": "x-goog-api-key",
+        "query_parameter": null,
+        "reason": "THE KEY TRAVELS IN THE HEADER ONLY — NEVER IN A URL QUERY AND NEVER IN A LOG LINE"
+      },
+      "api_key_envs": [
+        "GEMINI_API_KEY_1",
+        "GEMINI_API_KEY_2",
+        "GEMINI_API_KEY_3",
+        "GEMINI_API_KEY_4"
+      ],
+      "model_env": "GEMINI_MODEL_LITE",
+      "default_model": "gemini-3.5-flash-lite",
+      "token_cost": "0",
+      "always_available": false,
+      "failover_status_codes": [400, 401, 403],
+      "cooldown_status_codes": [429, 503],
+      "roles": [
+        {
+          "id": "NewsAnalyst",
+          "role_id": "NEWS_ANALYST",
+          "max_output_tokens": 600
+        },
+        {
+          "id": "MarketScout",
+          "role_id": "MARKET_SCOUT",
+          "max_output_tokens": 600
+        },
+        {
+          "id": "OpportunitySynthesizer",
+          "role_id": "OPPORTUNITY_SYNTHESIZER",
+          "max_output_tokens": 900,
+          "min_net_edge_bps": 45.0
+        }
+      ]
+    },
+    {
+      "id": "deterministic_local",
+      "tier": 2,
+      "kind": "local",
+      "token_cost": "0",
+      "always_available": true,
+      "model": "deterministic",
+      "roles": "*"
+    }
+  ],
+  "deterministic_only_roles": [
+    "ORDER_FLOW_ANALYST",
+    "DERIVATIVES_ANALYST",
+    "ONCHAIN_ANALYST",
+    "HISTORICAL_RESEARCHER",
+    "REGIME_ANALYST",
+    "CROSS_VENUE_ANALYST",
+    "QUANT_RESEARCHER",
+    "FORECAST_ANALYST",
+    "RISK_REVIEWER",
+    "PAPER_EXECUTION_WORKER",
+    "OBSERVABILITY_WORKER"
+  ]
+}

@@ -1,0 +1,8 @@
+# Never send a secret or a build artefact into the image: the key arrives as an
+# environment variable at run time, and dist/ is rebuilt inside the image.
+.git
+.env
+.env.*
+node_modules
+dist
+state

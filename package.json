@@ -1,0 +1,14 @@
+{
+  "name": "reybot-terminal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "REYBOT — next-gen quantitative intelligence HUD and autonomous paper-trading terminal",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node build/check.mjs",
+    "verify": "bash scripts/verify_slice.sh",
+    "start": "node server/index.mjs",
+    "replay": "node scripts/replay_backtest.js"
+  }
+}

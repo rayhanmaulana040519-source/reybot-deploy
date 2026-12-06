@@ -1,0 +1,41 @@
+{
+  "matrix_id": "axon-regime-strategy-v1",
+  "policy_id": "axon-micro-300k-idr-v1",
+  "horizon_hours": [1, 4],
+  "note": "Eligibility is governed by out-of-sample evidence and the micro policy. An unlisted combination is INELIGIBLE, never assumed.",
+  "combinations": [
+    {
+      "trend": "TRENDING_UP",
+      "volatility": "NORMAL_VOL",
+      "liquidity": "DEEP_BOOK",
+      "stress": "NORMAL",
+      "eligible": ["TREND_FOLLOW_LONG"],
+      "horizons": [1, 4],
+      "evidence": "BASELINE RULE SET — OUT-OF-SAMPLE TEST NOT YET RUN"
+    },
+    {
+      "trend": "TRENDING_DOWN",
+      "volatility": "NORMAL_VOL",
+      "liquidity": "DEEP_BOOK",
+      "stress": "NORMAL",
+      "eligible": ["TREND_FOLLOW_SHORT"],
+      "horizons": [1, 4],
+      "evidence": "BASELINE RULE SET — OUT-OF-SAMPLE TEST NOT YET RUN"
+    },
+    {
+      "trend": "RANGE_BOUND",
+      "volatility": "LOW_VOL",
+      "liquidity": "DEEP_BOOK",
+      "stress": "NORMAL",
+      "eligible": ["MEAN_REVERSION"],
+      "horizons": [1, 4],
+      "evidence": "BASELINE RULE SET — OUT-OF-SAMPLE TEST NOT YET RUN"
+    }
+  ],
+  "blocked": [
+    { "volatility": "ELEVATED_VOL", "reason": "COST AND STOP DISTANCE EXCEED THE MICRO RISK BUDGET" },
+    { "liquidity": "DISLOCATED", "reason": "FAIL_CLOSED_ON_STALE_DATA AND SPREAD GATE" },
+    { "liquidity": "THIN_BOOK", "reason": "NOTIONAL BAND 5.10–6.00 EXCEEDS 10% DEPTH CAP" },
+    { "stress": "FORCED_LIQUIDATION_CASCADE", "reason": "NO STRATEGY IS ELIGIBLE DURING A CASCADE" }
+  ]
+}

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#04060a">
+<title>REYBOT // NEXT-GEN QUANT INTELLIGENCE HUD</title>
+<link rel="stylesheet" href="css/terminal.css">
+</head>
+<body>
+
+<!-- ============ BOOT / INITIALIZATION ============ -->
+<div id="boot" class="boot">
+  <div class="boot__inner">
+    <div class="boot__reticle" aria-hidden="true"></div>
+    <div class="boot__head">
+      <div class="boot__mark">REYBOT</div>
+      <div class="boot__sub">NEXT-GEN QUANTITATIVE INTELLIGENCE HUD · PAPER ONLY · LIVE DISABLED</div>
+    </div>
+    <div id="bootlog" class="boot__log" role="log" aria-live="polite"></div>
+    <div class="boot__telemetry">
+      <div class="boot__track" aria-hidden="true"><i id="bootProgress" style="width:0%"></i></div>
+      <span id="bootProgressText" class="boot__pct">0/10 READY</span>
+    </div>
+    <div class="boot__foot">
+      <span id="bootstate">INITIALIZING</span>
+      <button id="bootskip" class="btn btn--warn hidden" type="button">CONTINUE WITH DEGRADED DATA</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ TERMINAL ============ -->
+<div id="terminal" class="terminal" hidden>
+
+  <!-- TOP MARKET BAR -->
+  <header class="mbar">
+    <div class="mbar__brand">
+      <span class="brand">REYBOT</span>
+      <span class="brand__sub">QUANT INTELLIGENCE HUD</span>
+    </div>
+    <div class="mbar__stats" id="mbarStats"></div>
+    <div class="mbar__env">
+      <span class="modebadge" id="modeBadge">REYBOT // PAPER · 18.50 USDT</span>
+      <button class="chip" id="paletteBtn" type="button" title="Command palette (Cmd/Ctrl+K)">⌘K</button>
+      <span class="mbar__clock" id="clock">--:--:-- UTC</span>
+      <button class="chip" id="envBtn" type="button" title="Execution environment: paper only, live execution disabled">PAPER</button>
+      <button class="chip chip--danger" id="killBtn" type="button" title="Kill switch — halt all new orders and cancel working orders">KILL</button>
+    </div>
+  </header>
+
+  <!-- WORKSPACE -->
+  <main class="workspace" id="workspace">
+
+    <!-- LEFT: MARKET WATCH -->
+    <aside class="panel watch" id="watchPanel">
+      <div class="panel__head">
+        <span class="panel__title">MARKET WATCH</span>
+        <span class="panel__meta" id="watchMeta">—</span>
+        <button class="tbtn" id="watchCollapse" type="button" title="Collapse panel">▾</button>
+      </div>
+      <div class="watch__tools">
+        <input id="watchSearch" class="input" placeholder="FILTER SYMBOL" autocomplete="off" spellcheck="false">
+        <button class="tbtn" id="watchSortBtn" type="button" title="Cycle sort column">SORT</button>
+        <button class="tbtn" id="watchPinBtn" type="button" title="Pinned only">PIN</button>
+      </div>
+      <div class="tablewrap">
+        <table class="wtable">
+          <thead id="watchHead"></thead>
+          <tbody id="watchBody"></tbody>
+        </table>
+      </div>
+    </aside>
+
+    <div class="gutter" data-drag="watch" title="Drag to resize"></div>
+
+    <!-- CENTER: CHARTING TERMINAL -->
+    <section class="panel chart" id="chartPanel">
+      <div class="panel__head">
+        <span class="panel__title" id="chartTitle">—</span>
+        <span class="panel__meta" id="chartMeta">—</span>
+        <button class="tbtn" id="chartFullBtn" type="button" title="Fullscreen chart">⛶</button>
+        <button class="tbtn" id="chartCollapse" type="button" title="Collapse panel">▾</button>
+      </div>
+      <div class="chart__tfbar" id="tfBar"></div>
+      <div class="chart__toolbar" id="toolBar"></div>
+      <div class="chart__host" id="chartHost">
+        <canvas id="chartCanvas"></canvas>
+        <div class="chart__status" id="chartStatus">NO DATA</div>
+      </div>
+    </section>
+
+    <div class="gutter" data-drag="intel" title="Drag to resize"></div>
+
+    <!-- RIGHT: INTELLIGENCE -->
+    <aside class="panel intel" id="intelPanel">
+      <div class="panel__head">
+        <span class="panel__title">INTELLIGENCE</span>
+        <span class="panel__meta" id="intelMeta">—</span>
+        <button class="tbtn" id="intelCollapse" type="button" title="Collapse panel">▾</button>
+      </div>
+      <div class="tabs" id="intelTabs">
+        <button class="tab is-active" data-tab="stream" type="button">STREAM</button>
+        <button class="tab" data-tab="scanner" type="button">SCANNER</button>
+        <button class="tab" data-tab="flow" type="button">FLOW</button>
+        <button class="tab" data-tab="liq" type="button">LIQ</button>
+        <button class="tab" data-tab="deriv" type="button">DERIV</button>
+        <button class="tab" data-tab="xven" type="button">XVEN</button>
+        <button class="tab" data-tab="whale" type="button">WHALE</button>
+        <button class="tab" data-tab="opt" type="button">OPT</button>
+        <button class="tab" data-tab="radar" type="button">RADAR</button>
+        <button class="tab" data-tab="cap" type="button">CAP</button>
+        <button class="tab" data-tab="fund" type="button">FUND/CAL</button>
+        <button class="tab" data-tab="mem" type="button">MEM</button>
+        <button class="tab" data-tab="regime" type="button">REGIME</button>
+        <button class="tab" data-tab="lab" type="button">LAB</button>
+        <button class="tab" data-tab="oracle" type="button">ORACLE</button>
+        <button class="tab" data-tab="alpha" type="button">ALPHA</button>
+        <button class="tab" data-tab="agent" type="button">AGENT</button>
+        <button class="tab" data-tab="exec" type="button">EXEC</button>
+        <button class="tab" data-tab="risk" type="button">RISK</button>
+      </div>
+      <div class="intel__body" id="intelBody"></div>
+    </aside>
+  </main>
+
+  <div class="gutter gutter--h" data-drag="bottom" title="Drag to resize"></div>
+
+  <!-- BOTTOM: EXECUTION & PORTFOLIO -->
+  <section class="panel bottom" id="bottomPanel">
+    <div class="panel__head">
+      <span class="panel__title">EXECUTION &amp; PORTFOLIO</span>
+      <div class="tabs" id="bottomTabs">
+        <button class="tab is-active" data-tab="positions" type="button">POSITIONS</button>
+        <button class="tab" data-tab="orders" type="button">ORDERS</button>
+        <button class="tab" data-tab="trades" type="button">TRADES</button>
+        <button class="tab" data-tab="portfolio" type="button">PORTFOLIO</button>
+        <button class="tab" data-tab="agents" type="button">AGENTS</button>
+        <button class="tab" data-tab="logs" type="button">LOG</button>
+        <button class="tab" data-tab="handover" type="button">HANDOVER</button>
+      </div>
+      <div class="panel__actions">
+        <button class="tbtn tbtn--accent" id="newOrderBtn" type="button" title="New paper order">+ ORDER</button>
+        <button class="tbtn" id="autoBtn" type="button" title="Autonomous paper trading (orchestrator)">AUTO</button>
+        <button class="tbtn" id="backtestBtn" type="button" title="Run backtest on real historical klines">BT</button>
+        <button class="tbtn" id="bottomCollapse" type="button" title="Collapse panel">▾</button>
+      </div>
+    </div>
+    <div class="bottom__body" id="bottomBody"></div>
+  </section>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar" id="statusBar"></footer>
+</div>
+
+<!-- MODAL HOST -->
+<div class="modal hidden" id="modal">
+  <div class="modal__backdrop" id="modalBackdrop"></div>
+  <div class="modal__box" id="modalBox"></div>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
