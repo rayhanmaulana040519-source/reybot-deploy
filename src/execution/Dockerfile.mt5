@@ -1,32 +1,59 @@
 # REYBOT — MetaTrader 5 bridge for the HFM cent account.
 #
-# The official MetaTrader5 package is Windows-only, so the terminal runs under
-# Wine inside this image and the adapter talks to it through the package. The
-# account login, password and server arrive as environment variables from the
-# VPS .env; nothing is baked into the image and nothing is printed.
-FROM python:3.11-slim
+# Why this is not a plain pip install: the official MetaTrader5 package is
+# published for Windows only, so `pip install MetaTrader5` on a Linux image
+# fails with "No matching distribution found" — that was the build error. The
+# package is a Windows DLL that speaks IPC to terminal64.exe, so the interpreter
+# and the terminal must share one Wine prefix. This image builds exactly that.
+#
+# The login, password and server arrive as environment variables from the VPS
+# .env; nothing is baked into the image and nothing is printed.
+FROM debian:bookworm-slim
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    WINEDEBUG=-all \
-    PYTHONUNBUFFERED=1 \
-    MT5_POLICY_PATH=/app/config/risk_policy_cent_xau.json \
-    REYBOT_STATE_DIR=/app/state
+ENV DEBIAN_FRONTEND=noninteractive
+ENV WINEARCH=win64
+ENV WINEPREFIX=/wine
+ENV WINEDEBUG=-all
+ENV WINEDLLOVERRIDES=mscoree,mshtml=
+ENV DISPLAY=:99
+ENV MT5_POLICY_PATH=/app/config/risk_policy_cent_xau.json
+ENV REYBOT_STATE_DIR=/app/state
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      wine wine64 xvfb cabextract winbind ca-certificates \
+RUN dpkg --add-architecture i386 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates wget xvfb xauth cabextract procps \
+       wine wine64 wine32:i386 libwine:i386 \
+       libfreetype6 libgl1 libglib2.0-0 libgnutls30 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir MetaTrader5==5.0.45
+# one 64-bit prefix, created once so the later layers reuse it
+RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 2; wineboot --init; wineserver -w
+
+# Windows Python 3.11 — the interpreter the MetaTrader5 wheel targets
+RUN wget -q -O /tmp/python.exe https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe \
+    && wine /tmp/python.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 Include_launcher=0 TargetDir=C:/Python311 \
+    && wineserver -w \
+    && rm -f /tmp/python.exe \
+    && wine C:/Python311/python.exe -V
+
+# the MT5 terminal, installed silently into the same prefix
+RUN wget -q -O /tmp/mt5setup.exe https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe \
+    && wine /tmp/mt5setup.exe /auto \
+    && wineserver -w \
+    && rm -f /tmp/mt5setup.exe
+
+# the official package, installed by the Windows interpreter
+RUN wine C:/Python311/python.exe -m pip install --no-cache-dir --disable-pip-version-check MetaTrader5==5.0.45 \
+    && wineserver -w
 
 COPY config/ /app/config/
 COPY src/ /app/src/
 
-RUN mkdir -p /app/state && useradd -m -u 10001 reybot && chown -R reybot:reybot /app
+RUN mkdir -p /app/state && chmod +x /app/src/execution/entrypoint.sh
 
-USER reybot
-
-# the adapter is fail-closed: it connects, reports, and only sends an order when
-# MT5_LIVE_ARMED is exactly "true" and every guard in the policy document passes
-CMD ["python3", "/app/src/execution/mt5_adapter.py"]
+# fail-closed: it connects, reports, and sends an order only when
+# MT5_LIVE_ARMED is exactly "true" and every policy guard passes
+ENTRYPOINT ["/app/src/execution/entrypoint.sh"]
