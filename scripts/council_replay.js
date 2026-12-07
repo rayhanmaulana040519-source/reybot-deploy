@@ -294,7 +294,7 @@ export function simulate(market) {
   let eq = RULES.equity;
   for (const t of trades) { eq += t.pnl_usdt; peak = Math.max(peak, eq); dd = Math.max(dd, ((peak - eq) / peak) * 100); }
   return {
-    candles: Math.floor((bars.length - start) / 96) * 96,
+    candles: Math.floor((timeline.length - start) / 96) * 96,
     scanned: scans.length, trades, lessons, scans,
     wins: wins.length, losses: losses.length,
     winrate: trades.length ? (wins.length / trades.length) * 100 : 0,
