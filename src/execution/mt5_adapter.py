@@ -34,6 +34,21 @@ SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDc")
 MAGIC = int(os.environ.get("MT5_MAGIC", "615100"))
 
 
+def env_value(name: str, default: str = "") -> str:
+    """A value may arrive from a .env line with quotes kept; strip only those.
+
+    A defined-but-empty name stays empty, so a missing login is a missing login
+    and never a silently wrong one.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    text = str(raw).strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    return text
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -209,10 +224,10 @@ class Guard:
 
 
 def init_mt5() -> bool:
-    login = os.environ.get("MT5_LOGIN", "").strip()
-    password = os.environ.get("MT5_PASSWORD", "").strip()
-    server = os.environ.get("MT5_SERVER", "").strip()
-    path = os.environ.get("MT5_TERMINAL_PATH", "").strip() or None
+    login = env_value("MT5_LOGIN")
+    password = env_value("MT5_PASSWORD")
+    server = env_value("MT5_SERVER")
+    path = env_value("MT5_TERMINAL_PATH") or None
     if mt5 is None:
         log("er", "MetaTrader5 package is not installed in this image")
         return False
