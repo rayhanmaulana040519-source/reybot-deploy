@@ -37,5 +37,41 @@
     { "liquidity": "DISLOCATED", "reason": "FAIL_CLOSED_ON_STALE_DATA AND SPREAD GATE" },
     { "liquidity": "THIN_BOOK", "reason": "NOTIONAL BAND 5.10–6.00 EXCEEDS 10% DEPTH CAP" },
     { "stress": "FORCED_LIQUIDATION_CASCADE", "reason": "NO STRATEGY IS ELIGIBLE DURING A CASCADE" }
-  ]
+  ],
+  "structural_sniper": {
+    "strategy_id": "REYBOT-1H-SNIPER",
+    "status": "NOT PROMOTED — FAILED THE WALK-FORWARD RULE",
+    "timeframe": "1h",
+    "trend_gate": "LONG only when 4H EMA50 > EMA200 and 1H makes higher lows; SHORT only when 4H EMA50 < EMA200 and 1H makes lower highs; abstain in macro chop",
+    "confluence": [
+      "pullback into the 1H EMA21/VWAP value zone with volume contraction then expansion",
+      "favorable or contrarian funding rate (collect, not pay the crowded side)",
+      "order-flow CVD / order-book imbalance confirmation",
+      "POST_CASCADE_REVERSAL or a clean breakout with rising open interest"
+    ],
+    "min_confluence": 3,
+    "min_edge_bps": 55,
+    "stop_atr": 2.2,
+    "take_atr": 5.5,
+    "breakeven_atr": 2.0,
+    "risk_usdt": 0.28,
+    "max_leverage": 3,
+    "cooldown_hours": 4,
+    "max_trades_per_day": 2,
+    "daily_halt_pct": 5.0,
+    "evidence": {
+      "replay_30d": {
+        "trades": 4, "wins": 3, "winrate_pct": 75.0, "profit_factor": 6.79,
+        "net_usdt": 0.8196, "max_drawdown_pct": 0.76, "equity_usdt": 19.32,
+        "refusal": "TRADES_BELOW_12"
+      },
+      "walk_forward": {
+        "combinations": 24, "in_sample_survivors": 0,
+        "refusal": "NO_PARAMETER_SET_SURVIVED_THE_IN_SAMPLE_FILTER",
+        "promotion_rule": "12–60 trades · profit factor above 1.25 · positive net on 18.50 USDT"
+      },
+      "at": "2026-12-07",
+      "note": "WALK-FORWARD CALIBRATION ON PUBLIC BINANCE DATA — NOT A FORECAST AND NOT A PROFIT CLAIM; PAPER_ONLY STAYS LOCKED"
+    }
+  }
 }
