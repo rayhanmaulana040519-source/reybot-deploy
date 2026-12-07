@@ -284,7 +284,6 @@ export function simulate(market) {
       pnlBps: pnlPct * 10000, checks: ['DETERMINISTIC']
     });
     scans.push({ at: c.t, symbol: best.symbol, score: best.score, taken: reason });
-    void pnl;
   }
   const wins = trades.filter((t) => t.pnl_usdt > 0);
   const losses = trades.filter((t) => t.pnl_usdt < 0);
