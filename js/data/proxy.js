@@ -5,6 +5,7 @@
 // invented.
 
 import { bus, nowMs } from '../core.js';
+import { Series } from './feed.js';
 
 const SEEDED = new Map();
 
@@ -53,8 +54,16 @@ export function mountMarketProxy(feed) {
         if (rows.length < 20) return;
         const key = symbol + '@' + tf;
         if (SEEDED.get(key) === rows.length) return;
-        const series = feed.series ? feed.series(symbol, tf) : null;
-        if (!series || typeof series.setHistory !== 'function') return;
+        const cacheKey = symbol + '|' + tf;
+        let series = tf === '1m'
+          ? (feed.m1.get(symbol) || null)
+          : (feed.cache.get(cacheKey) || null);
+        if (!series) {
+          series = new Series(symbol, tf);
+          if (tf === '1m') feed.m1.set(symbol, series);
+          else feed.cache.set(cacheKey, series);
+        }
+        if (typeof series.setHistory !== 'function') return;
         SEEDED.set(key, rows.length);
         series.setHistory(rows, 'binance');
         bus.emit('focus', symbol);
