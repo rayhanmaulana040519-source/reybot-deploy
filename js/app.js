@@ -16,6 +16,7 @@ import { DerivativesEngine } from './intel/derivatives.js';
 import { XvenEngine } from './intel/xven.js';
 import { mountUI } from './ui/panels.js';
 import { mountPalette } from './ui/palette.js';
+import { mountMarketProxy } from './data/proxy.js';
 import { geminiRouter, bootGeminiRouter } from './intel/gemini_router.js';
 import { MarketScheduler } from './intel/scheduler.js';
 import { assertRegistry, INSTRUMENTS, registryCoverage } from './data/registry.js';
@@ -193,6 +194,10 @@ const app = async () => {
 
   /* read-only read API, exposed for audit and for the palette/console */
   window.AXON_API = api;
+
+  /* the panel's quotes come through the app's own server, so they fill even
+     when this browser cannot reach an exchange directly */
+  mountMarketProxy(feed);
 
   /* the market scheduler leases all fourteen roles on live data every cycle:
      eleven deterministic roles cost no tokens, and the three model roles share

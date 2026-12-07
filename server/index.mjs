@@ -110,6 +110,39 @@ function statusPayload() {
   };
 }
 
+const MARKET_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+
+async function marketJSON(url) {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'api.binance.com') {
+    throw new Error('HOST_NOT_ALLOWED');
+  }
+  const res = await fetch(parsed.toString(), { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+/* the panel's own quotes: the container reads the public ticker feed and the
+   page reads this server, so a browser that cannot reach the exchange still
+   shows real prices. A failed read is an error, never a made-up price. */
+async function marketQuote() {
+  const symbols = encodeURIComponent(JSON.stringify(MARKET_SYMBOLS));
+  const rows = await marketJSON('https://api.binance.com/api/v3/ticker/24hr?symbols=' + symbols);
+  const list = Array.isArray(rows) ? rows : [];
+  const out = { as_of: new Date(clock.nowMs()).toISOString(), source: 'vps_proxy', rows: [] };
+  for (const symbol of MARKET_SYMBOLS) {
+    const row = list.filter((r) => r && r.symbol === symbol)[0] || null;
+    if (!row) continue;
+    const price = Number(row.lastPrice);
+    if (!(price > 0)) continue;
+    out.rows.push({
+      symbol, last: price, pct: Number(row.priceChangePercent),
+      volume: Number(row.quoteVolume), ts: clock.nowMs()
+    });
+  }
+  return out;
+}
+
 function readJSON(req) {
   return new Promise((done, fail) => {
     let size = 0;
@@ -320,6 +353,16 @@ const server = createServer((req, res) => {
         model: gemini.model,
         slots: gemini.slots
       }
+    });
+    return;
+  }
+  if (pathname === '/api/market/quote') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    marketQuote().then((out) => sendJSON(res, 200, out)).catch((e) => {
+      sendJSON(res, 502, { error: redact(String((e && e.message) || e)) });
     });
     return;
   }

@@ -15,6 +15,7 @@ const FILES = [
   'js/data/sources.js',
   'js/data/registry.js',
   'js/data/feed.js',
+  'js/data/proxy.js',
   'js/chart/indicators.js',
   'js/chart/drawings.js',
   'js/chart/engine.js',
@@ -199,6 +200,8 @@ const { PaperEngine } = await import(pathToFileURL(join(root, 'js/trade/paper.js
 const { AgentOrchestrator } = await import(pathToFileURL(join(root, 'js/intel/orchestrator.js')).href);
 const { OpportunityEngine } = await import(pathToFileURL(join(root, 'js/intel/alpha.js')).href);
 const routerMod = await import(pathToFileURL(join(root, 'js/intel/gemini_router.js')).href);
+const serverRuntime = await import(pathToFileURL(join(root, 'server/runtime.mjs')).href);
+const telegramMod = await import(pathToFileURL(join(root, 'server/telegram.mjs')).href);
 localStorage.setItem('reybot.terminal.v1.migration-test', JSON.stringify({ keep: true }));
 const migrated = prefs.get('migration-test', null);
 const migratedCopy = JSON.parse(localStorage.getItem('axon.terminal.v1.migration-test') || 'null');
@@ -1282,6 +1285,48 @@ schedC.run();
 await new Promise((done) => setTimeout(done, 0));
 check(modelCalls.length === callsBeforePause && orchC.status().roles.filter((r) => r.runs > 0).length >= 11,
   'after a budget pause the deterministic roles still run and no model is called again');
+
+/* ---- server: fallback venue candles and the command-centre status ---- */
+const krakenRows = [
+  [1700000000, '100', '105', '99', '104', '10', '12.5', 8],
+  [1700000300, '104', '106', '100', '101', '11', '9.5', 5],
+  [1700000600, '0', '0', '0', '0', '0', '0', 0],
+  [1700000900, '101', '102', '98', '99', '12', '7.5', 3]
+];
+const krakenCandles = serverRuntime.candlesFromSeries(krakenRows);
+check(krakenCandles.length === 3 && krakenCandles[0].c === 104 && krakenCandles[1].o === 104 &&
+  krakenCandles[2].c === 99 && krakenCandles[2].t === 1700000900000 &&
+  krakenCandles.every((c) => Number.isNaN(c.buy)),
+  'Kraken OHLC rows must become real candles, drop an invalid row and keep the aggressor unknown');
+check(serverRuntime.KRAKEN_PAIRS.BTCUSDT === 'XBTUSDT' &&
+  serverRuntime.KRAKEN_PAIRS.SOLUSDT === 'SOLUSDT' && serverRuntime.KRAKEN_PAIRS.ADAUSDT === undefined,
+  'the fallback venue must map only the three policy instruments');
+const fakeStatus = {
+  mode: 'PAPER_ONLY', policy_id: 'axon-micro-300k-idr-v1', halted: false, paused: false,
+  equity: 18.5, day_start: 18.5, trades: 0, wins: 0, total_roles: 14,
+  roles: [{ id: 'MARKET_SCOUT', status: 'COMPLETED' }],
+  data_via: 'kraken', data_notes: ['BTCUSDT — KRAKEN 5M FALLBACK'],
+  model: { calls: 0, keys: 2, name: 'gemini-3.5-flash-lite' }
+};
+const tgClock = new contracts.VirtualClock('2026-06-16T00:00:00Z');
+const tgWorker = new telegramMod.TelegramWorker({ runtime: { status: () => fakeStatus }, clock: tgClock });
+const tgText = tgWorker.statusText();
+check(tgText.indexOf('GEMINI 2/4 KEY(S) · 0 CALLS') >= 0 &&
+  tgText.indexOf('DATA KRAKEN · FALLBACK VENUE IN USE') >= 0,
+  'the Telegram status must show the key slot count and the fallback venue');
+const noKeyWorker = new telegramMod.TelegramWorker({
+  runtime: {
+    status: () => Object.assign({}, fakeStatus, {
+      model: { calls: 0, keys: 0, name: 'gemini-3.5-flash-lite' }
+    })
+  },
+  clock: tgClock
+});
+check((await noKeyWorker.modelText()).indexOf('GEMINI_KEYS_EMPTY') >= 0,
+  'with no key the model command must say GEMINI_KEYS_EMPTY and never call the provider');
+const serverSource = readFileSync(join(root, 'server/index.mjs'), 'utf8');
+check(serverSource.indexOf("'x-goog-api-key'") >= 0 && serverSource.indexOf('?key=') < 0,
+  'the Gemini proxy must send the key in the x-goog-api-key header and never in a query');
 contracts.setClock(new contracts.SystemClock());
 
 const dist = join(root, 'dist');
