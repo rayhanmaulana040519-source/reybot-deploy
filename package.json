@@ -9,6 +9,7 @@
     "build": "node build/check.mjs",
     "verify": "bash scripts/verify_slice.sh",
     "start": "node server/index.mjs",
-    "replay": "node scripts/replay_backtest.js"
+    "replay": "node scripts/replay_backtest.js",
+    "optimize": "node scripts/optimize_strategy.js"
   }
 }
