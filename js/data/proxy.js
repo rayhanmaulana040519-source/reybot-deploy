@@ -1,15 +1,20 @@
-// REYBOT — market quotes through the app's own server. The container reads the
-// public Binance ticker feed and this page reads that server, so the panels
-// fill even when this browser cannot reach an exchange directly. A failed read
-// leaves the last real quote marked stale; nothing is invented.
+// REYBOT — market data through the app's own server. The container reads the
+// public Binance quote and kline feeds and this page reads that server, so the
+// panels and the chart fill even when this browser cannot reach an exchange
+// directly. A failed read leaves the last real value marked stale; nothing is
+// invented.
 
 import { bus, nowMs } from '../core.js';
 
+const SEEDED = new Map();
+
 export function mountMarketProxy(feed) {
   if (!feed || typeof feed._quote !== 'function') return { stop: () => {} };
-  let timer = null;
   let stopped = false;
-  const poll = () => {
+  let timer = null;
+  let klineTimer = null;
+
+  const pollQuotes = () => {
     fetch(new URL('../../api/market/quote', import.meta.url), { cache: 'no-store' })
       .then((r) => r.json().catch(() => null))
       .then((body) => {
@@ -29,11 +34,46 @@ export function mountMarketProxy(feed) {
         }
         bus.emit('quotes');
       })
-      .catch(() => { /* the last real quote stays, the status bar shows the feed */ });
+      .catch(() => { /* the last real quote stays; the feed status names the source */ });
   };
-  poll();
-  timer = setInterval(poll, 8000);
+
+  const pollKlines = () => {
+    const symbol = feed.focus;
+    const tf = feed.tf;
+    if (!symbol || !tf) return;
+    const url = new URL('../../api/market/klines', import.meta.url);
+    url.searchParams.set('symbol', symbol);
+    url.searchParams.set('interval', tf);
+    url.searchParams.set('limit', '500');
+    fetch(url, { cache: 'no-store' })
+      .then((r) => r.json().catch(() => null))
+      .then((body) => {
+        if (stopped) return;
+        const rows = body && Array.isArray(body.rows) ? body.rows : [];
+        if (rows.length < 20) return;
+        const key = symbol + '@' + tf;
+        if (SEEDED.get(key) === rows.length) return;
+        const series = feed.series ? feed.series(symbol, tf) : null;
+        if (!series || typeof series.setHistory !== 'function') return;
+        SEEDED.set(key, rows.length);
+        series.setHistory(rows, 'binance');
+        bus.emit('focus', symbol);
+      })
+      .catch(() => { /* the chart keeps its own empty state */ });
+  };
+
+  pollQuotes();
+  pollKlines();
+  timer = setInterval(pollQuotes, 8000);
+  klineTimer = setInterval(pollKlines, 15000);
+
   return {
-    stop: () => { stopped = true; if (timer) clearInterval(timer); timer = null; }
+    stop: () => {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      if (klineTimer) clearInterval(klineTimer);
+      timer = null;
+      klineTimer = null;
+    }
   };
 }

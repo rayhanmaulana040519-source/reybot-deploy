@@ -143,6 +143,31 @@ async function marketQuote() {
   return out;
 }
 
+const MARKET_INTERVALS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M']);
+
+/* the chart's own candles: the container reads the public kline feed and the
+   page reads this server. A refused read is an error, never a made-up candle. */
+async function marketKlines(query) {
+  const symbol = String(query.get('symbol') || '');
+  const interval = String(query.get('interval') || '');
+  const limit = Math.max(1, Math.min(1000, Number(query.get('limit')) || 300));
+  if (MARKET_SYMBOLS.indexOf(symbol) < 0) throw new Error('SYMBOL_NOT_ALLOWED');
+  if (!MARKET_INTERVALS.has(interval)) throw new Error('INTERVAL_NOT_ALLOWED');
+  const url = 'https://api.binance.com/api/v3/klines?symbol=' + encodeURIComponent(symbol) +
+    '&interval=' + encodeURIComponent(interval) + '&limit=' + limit;
+  const rows = await marketJSON(url);
+  return {
+    as_of: new Date(clock.nowMs()).toISOString(),
+    source: 'vps_proxy',
+    symbol,
+    interval,
+    rows: (Array.isArray(rows) ? rows : []).map((b) => ({
+      t: Number(b[0]), o: Number(b[1]), h: Number(b[2]),
+      l: Number(b[3]), c: Number(b[4]), v: Number(b[5])
+    })).filter((c) => c.c > 0 && c.h > 0 && c.l > 0)
+  };
+}
+
 function readJSON(req) {
   return new Promise((done, fail) => {
     let size = 0;
@@ -354,6 +379,15 @@ const server = createServer((req, res) => {
         slots: gemini.slots
       }
     });
+    return;
+  }
+  if (pathname === '/api/market/klines') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    marketKlines(new URL(raw, 'http://localhost')).then((out) => sendJSON(res, 200, out))
+      .catch((e) => sendJSON(res, 502, { error: redact(String((e && e.message) || e)) }));
     return;
   }
   if (pathname === '/api/market/quote') {
