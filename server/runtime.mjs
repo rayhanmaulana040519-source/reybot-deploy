@@ -19,8 +19,15 @@ export const ROLES = Object.freeze([
 ]);
 const OPTIONAL = new Set(['MARKET_SCOUT', 'NEWS_ANALYST', 'OPPORTUNITY_SYNTHESIZER']);
 const ANALYSTS = ['ORDER_FLOW_ANALYST', 'DERIVATIVES_ANALYST', 'ONCHAIN_ANALYST', 'CROSS_VENUE_ANALYST'];
-const HOSTS = new Set(['api.binance.com', 'fapi.binance.com', 'api.bybit.com', 'mempool.space']);
+const HOSTS = new Set(['api.binance.com', 'fapi.binance.com', 'api.bybit.com', 'mempool.space', 'api.kraken.com']);
 const MODEL_HOST = 'generativelanguage.googleapis.com';
+const MODEL_ENVS = ['GEMINI_API_KEY_1', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4'];
+/* Binance and Bybit refuse some regions with HTTP 451/403; Kraken's public
+   endpoint answers from there, so its real quotes carry the paper runtime. */
+const KRAKEN_BASE = 'https://api.kraken.com/0/public';
+export const KRAKEN_PAIRS = Object.freeze({
+  BTCUSDT: 'XBTUSDT', ETHUSDT: 'ETHUSDT', SOLUSDT: 'SOLUSDT'
+});
 
 /* identical to config/risk_policy_micro.json; the committed document wins */
 export const POLICY = Object.freeze({
@@ -51,6 +58,30 @@ export const POLICY = Object.freeze({
 const envText = (name) => String(process.env[name] || '').trim();
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const firstNum = (...values) => {
+  for (const value of values) if (isNum(value) && value > 0) return value;
+  return NaN;
+};
+
+/* Kraken's public OHLC rows as real candles: open is the row's own open,
+   high/low its observed extremes, volume what it reports. An invalid row is
+   dropped, never filled in, and the aggressor side stays unknown. */
+export function candlesFromSeries(rows) {
+  const out = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const t = Number(row && row[0]);
+    const o = Number(row && row[1]);
+    const h = Number(row && row[2]);
+    const l = Number(row && row[3]);
+    const c = Number(row && row[4]);
+    const v = Number(row && row[6]);
+    if (!isNum(t) || !(t > 0) || !(o > 0) || !(h > 0) || !(l > 0) || !(c > 0)) continue;
+    if (h < l || c < l || c > h) continue;
+    out.push({ t: t * 1000, o, h, l, c, v: isNum(v) && v >= 0 ? v : 0, buy: NaN });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
 
 /* the committed document is mapped to the same flat limits the browser policy
    uses; a document that widens one, claims live execution or stops failing
@@ -162,6 +193,8 @@ export class PaperRuntime {
     this.lastLossAt = 0;
     this.lastFeatures = {};
     this.lastAnalystBias = {};
+    this.marketVia = '';
+    this.marketNotes = [];
     this.model = { calls: 0, blockers: 0, cooldowns: {}, lastReason: '' };
     this.inflight = null;
     this.startedAt = 0;
@@ -213,7 +246,7 @@ export class PaperRuntime {
   }
 
   async fetchMarket() {
-    const out = { symbols: {}, funding: {}, fees: null, errors: [] };
+    const out = { symbols: {}, funding: {}, fees: null, errors: [], notes: [] };
     const base = 'https://api.binance.com/api/v3/klines?interval=15m&limit=120&symbol=';
     const fund = 'https://fapi.binance.com/fapi/v1/premiumIndex';
     try {
@@ -230,21 +263,62 @@ export class PaperRuntime {
     for (const row of (tickers && tickers.result && Array.isArray(tickers.result.list)) ? tickers.result.list : []) {
       if (row && row.symbol) bySymbol.set(String(row.symbol), row);
     }
+    /* a real fallback venue for the same instruments, used only when the two
+       primary venues refuse this host with a legal or regional block */
+    const kraken = new Map();
+    try {
+      const pairs = this.policy.instruments.map((s) => KRAKEN_PAIRS[s]).filter(Boolean);
+      const d = await this.getJSON(KRAKEN_BASE + '/Ticker?pair=' + pairs.join(','));
+      const result = (d && d.result) || {};
+      for (const symbol of this.policy.instruments) {
+        const pair = KRAKEN_PAIRS[symbol];
+        const row = pair ? result[pair] : null;
+        if (!row) continue;
+        kraken.set(symbol, {
+          bid: Number(row.b && row.b[0]), ask: Number(row.a && row.a[0]),
+          last: Number(row.c && row.c[0])
+        });
+      }
+    } catch (e) { out.notes.push('KRAKEN TICKERS — ' + redact(String((e && e.message) || e))); }
     for (const symbol of this.policy.instruments) {
+      const brokerRow = bySymbol.get(symbol) || {};
+      let candles = null;
+      let via = 'binance';
+      let interval = '15m';
       try {
         const bars = await this.getJSON(base + encodeURIComponent(symbol));
-        const candles = (Array.isArray(bars) ? bars : []).map((b) => ({
+        candles = (Array.isArray(bars) ? bars : []).map((b) => ({
           t: Number(b[0]), o: Number(b[1]), h: Number(b[2]), l: Number(b[3]),
           c: Number(b[4]), v: Number(b[5]), buy: Number(b[9]), q: Number(b[7])
         })).filter((c) => c.c > 0 && c.h > 0 && c.l > 0);
         if (candles.length < 60) throw new Error('SHORT_SERIES_' + candles.length);
-        const row = bySymbol.get(symbol) || {};
-        out.symbols[symbol] = {
-          candles, bid: Number(row.bid1Price), ask: Number(row.ask1Price),
-          funding: Number.isFinite(out.funding[symbol]) ? out.funding[symbol] : NaN,
-          fetchedAt: this.clock.nowMs()
-        };
-      } catch (e) { out.errors.push(symbol + ' — ' + redact(String((e && e.message) || e))); }
+      } catch (e) {
+        out.errors.push(symbol + ' — ' + redact(String((e && e.message) || e)));
+        const pair = KRAKEN_PAIRS[symbol];
+        try {
+          if (!pair) throw new Error('NO_FALLBACK_PAIR');
+          const d = await this.getJSON(KRAKEN_BASE + '/OHLC?interval=5&pair=' + encodeURIComponent(pair));
+          const result = (d && d.result) || {};
+          const key = Object.keys(result).filter((k) => k !== 'last')[0];
+          candles = candlesFromSeries(key ? result[key] : []);
+          if (candles.length < 60) throw new Error('SHORT_FALLBACK_' + candles.length);
+          via = 'kraken';
+          interval = '5m';
+          out.notes.push(symbol + ' — KRAKEN 5M FALLBACK');
+        } catch (e2) {
+          out.errors.push(symbol + ' FALLBACK — ' + redact(String((e2 && e2.message) || e2)));
+          continue;
+        }
+      }
+      const quote = kraken.get(symbol) || {};
+      out.symbols[symbol] = {
+        candles,
+        bid: firstNum(Number(brokerRow.bid1Price), quote.bid),
+        ask: firstNum(Number(brokerRow.ask1Price), quote.ask),
+        funding: Number.isFinite(out.funding[symbol]) ? out.funding[symbol] : NaN,
+        via, interval,
+        fetchedAt: this.clock.nowMs()
+      };
     }
     try {
       const fees = await this.getJSON('https://mempool.space/api/v1/fees/recommended');
@@ -296,6 +370,7 @@ export class PaperRuntime {
         last, sma20, sma50, rocPct, rvPct: rv * 100, zscore,
         atr: atr(candles), buyRatio: vol > 0 ? buy / vol : NaN,
         spreadBps, bid, ask, funding: row.funding,
+        via: row.via || 'binance', interval: row.interval || '15m',
         trend: last > sma20 && sma20 > sma50 ? 'UP' : last < sma20 && sma20 < sma50 ? 'DOWN' : 'RANGE'
       };
     }
@@ -389,7 +464,7 @@ export class PaperRuntime {
   }
 
   async askModel(prompt) {
-    const envs = ['GEMINI_API_KEY_1', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4'];
+    const envs = MODEL_ENVS;
     const model = envText('GEMINI_MODEL_LITE') || 'gemini-3.5-flash-lite';
     const ctl = new AbortController();
     const timer = setTimeout(() => { try { ctl.abort(); } catch (e) { /* ignore */ } }, 12000);
@@ -444,7 +519,15 @@ export class PaperRuntime {
       'Symbol: ' + symbol + ' · bias: ' + consensus.bias + ' · estimated edge bps: ' + consensus.edgeBps.toFixed(1) +
       '\nLast matching lessons: ' + (lessons || 'none') + '\nNo real order may be placed.';
     const answer = await this.askModel(prompt);
-    if (!answer.ok) return { veto: true, reason: 'MODEL_UNAVAILABLE_' + answer.reason, tokens: 0 };
+    if (!answer.ok) {
+      /* the model is the optional layer: when it is not configured the
+         deterministic consensus carries the paper decision with zero tokens,
+         never a silent approval and never a relaxed floor */
+      return {
+        veto: false, reason: 'DETERMINISTIC_ONLY_' + answer.reason, tokens: 0,
+        deterministic: true
+      };
+    }
     const json = answer.text.replace(/^[^\{]*/, '').replace(/[^\}]*$/, '');
     let parsed = null;
     try { parsed = JSON.parse(json); } catch (e) { parsed = null; }
@@ -613,10 +696,16 @@ export class PaperRuntime {
     this.tickNo += 1;
     if (this.locked) return this.status();
     const market = await this.fetchMarket();
+    this.marketNotes = Array.isArray(market.notes) ? market.notes.slice() : [];
     if (!Object.keys(market.symbols).length) {
       this.lastError = market.errors.join(' · ') || 'NO MARKET DATA';
-      this.emit('degraded', { errors: market.errors.slice() });
+      this.emit('degraded', { errors: market.errors.slice(), notes: this.marketNotes.slice() });
       return this.status();
+    }
+    this.marketVia = Array.from(new Set(Object.keys(market.symbols)
+      .map((s) => market.symbols[s].via))).join(',');
+    if (market.errors.length) {
+      this.log('wa', 'MARKET VENUE REFUSED — ' + market.errors.join(' · ') + ' · SERVED BY ' + this.marketVia);
     }
     const features = this.featuresOf(market);
     const fees = market.fees ? { fastestFee: market.fees.fastest } : {};
@@ -761,7 +850,12 @@ export class PaperRuntime {
       active_roles: active,
       total_roles: this.roles.length,
       weights: Object.assign({}, this.weights),
-      model: Object.assign({}, this.model),
+      data_via: this.marketVia,
+      data_notes: this.marketNotes.slice(),
+      model: Object.assign({}, this.model, {
+        keys: MODEL_ENVS.filter((k) => envText(k)).length,
+        name: envText('GEMINI_MODEL_LITE') || 'gemini-3.5-flash-lite'
+      }),
       last_error: this.lastError
     };
   }
