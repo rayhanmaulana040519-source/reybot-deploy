@@ -10,8 +10,9 @@ services:
       PORT: "8080"
       REYBOT_STATE_DIR: /app/state
       REYBOT_POLICY_PATH: /app/config/risk_policy_micro.json
-      EXECUTION_MODE: PAPER_ONLY
+      EXECUTION_MODE: TESTNET
       LIVE_TRADING_ARMED: "false"
+      EXCHANGE_VENUE: BINANCE_SPOT
     ports:
       - "127.0.0.1:3000:8080"
     volumes:

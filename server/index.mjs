@@ -18,7 +18,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { clock } from './clock.mjs';
-import { resolveMode, redact } from './exchange.mjs';
+import { resolveMode, redact, spotMode, spotTestnetOrder, spotTestnetAccount } from './exchange.mjs';
 import { PaperRuntime } from './runtime.mjs';
 import { TelegramWorker } from './telegram.mjs';
 
@@ -378,6 +378,7 @@ const server = createServer((req, res) => {
       gemini: { keys_present: gemini.keys_present, model: gemini.model, slots: gemini.slots },
       telegram: { configured: telegram.enabled, running: telegram.running, sent: telegram.sent },
       halted: status.halted,
+      exchange: spotMode(process.env),
       halt_reason: status.halt_reason,
       locked: status.locked,
       lock_reason: status.lock_reason,
@@ -401,6 +402,7 @@ const server = createServer((req, res) => {
       as_of: new Date(clock.nowMs()).toISOString(),
       paused: status.paused,
       halted: status.halted,
+      exchange: spotMode(process.env),
       roles: status.roles,
       active_roles: status.active_roles,
       total_roles: status.total_roles,
@@ -427,6 +429,25 @@ const server = createServer((req, res) => {
     }
     marketKlines(new URL(raw, 'http://localhost')).then((out) => sendJSON(res, 200, out))
       .catch((e) => sendJSON(res, 502, { error: redact(String((e && e.message) || e)) }));
+    return;
+  }
+  if (pathname === '/api/exchange/account') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    if (!isLoopback(req)) { sendJSON(res, 403, { error: 'LOOPBACK_ONLY' }); return; }
+    spotTestnetAccount(process.env, fetch, clock.nowMs()).then((out) => {
+      sendJSON(res, out.ok ? 200 : 400, out);
+    }).catch(() => sendJSON(res, 500, { ok: false, reason: 'ADAPTER_ERROR' }));
+    return;
+  }
+  if (pathname === '/api/exchange/order') {
+    if (req.method !== 'POST') { sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' }); return; }
+    if (!isLoopback(req)) { sendJSON(res, 403, { error: 'LOOPBACK_ONLY' }); return; }
+    readJSON(req).then((body) => spotTestnetOrder(body, process.env, fetch, clock.nowMs()))
+      .then((out) => sendJSON(res, out.ok ? 200 : 400, out))
+      .catch(() => sendJSON(res, 400, { ok: false, reason: 'INVALID_REQUEST' }));
     return;
   }
   if (pathname === '/api/market/quote') {
