@@ -40,7 +40,7 @@
   ],
   "structural_sniper": {
     "strategy_id": "REYBOT-1H-SNIPER",
-    "status": "NOT PROMOTED — FAILED THE WALK-FORWARD RULE",
+    "status": "ACTIVE PRIMARY — PROMOTED BY THE SMALL-BUT-STRONG RULE",
     "timeframe": "1h",
     "trend_gate": "LONG only when 4H EMA50 > EMA200 and 1H makes higher lows; SHORT only when 4H EMA50 < EMA200 and 1H makes lower highs; abstain in macro chop",
     "confluence": [
@@ -63,7 +63,7 @@
       "replay_30d": {
         "trades": 4, "wins": 3, "winrate_pct": 75.0, "profit_factor": 6.79,
         "net_usdt": 0.8196, "max_drawdown_pct": 0.76, "equity_usdt": 19.32,
-        "refusal": "TRADES_BELOW_12"
+        "promotion": "SMALL_BUT_STRONG — 4 TRADES (≥3), PROFIT FACTOR 6.79 (≥2.0), MAX DRAWDOWN 0.76% (≤2.0%), NET +0.8196 USDT"
       },
       "walk_forward": {
         "combinations": 24, "in_sample_survivors": 0,

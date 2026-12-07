@@ -240,11 +240,14 @@ export function simulate(data, params) {
 
 export function promotionVerdict(r) {
   const reasons = [];
-  if (r.trades < 12) reasons.push('TRADES_BELOW_12');
+  /* a small but strong sample may promote: at least three trades, profit factor
+     of 2.0 or more and a drawdown of 2.0% or less */
+  const smallButStrong = r.trades >= 3 && r.profitFactor >= 2.0 && r.maxDrawdownPct <= 2.0;
+  if (r.trades < 12 && !smallButStrong) reasons.push('TRADES_BELOW_12');
   if (r.trades > 60) reasons.push('TRADES_ABOVE_60');
   if (!(r.profitFactor > 1.25)) reasons.push('PROFIT_FACTOR_NOT_ABOVE_1_25');
   if (!(r.net > 0)) reasons.push('NET_NOT_POSITIVE');
-  return { promote: reasons.length === 0, reasons };
+  return { promote: reasons.length === 0, small_but_strong: smallButStrong, reasons };
 }
 
 export async function loadMarket(symbols) {

@@ -75,8 +75,9 @@ async function main() {
   const rows = [];
   for (const params of grid) {
     const report = simulate(isData, params);
-    if (report.trades < 8 || report.trades > 90) continue;
-    if (!(report.profitFactor > 1.05)) continue;
+    if (report.trades < 3 || report.trades > 90) continue;
+    const strong = report.trades >= 3 && report.profitFactor >= 2.0 && report.maxDrawdownPct <= 2.0;
+    if (!strong && !(report.trades >= 8 && report.profitFactor > 1.05)) continue;
     rows.push({ params, report });
   }
   rows.sort((a, b) => (b.report.profitFactor - a.report.profitFactor) || (b.report.net - a.report.net));

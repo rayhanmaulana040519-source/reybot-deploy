@@ -58,6 +58,14 @@ export const POLICY = Object.freeze({
 const envText = (name) => String(process.env[name] || '').trim();
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+const emaLast = (values, period) => {
+  if (values.length < period) return NaN;
+  const k = 2 / (period + 1);
+  let v = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  for (let i = period; i < values.length; i += 1) v = values[i] * k + v * (1 - k);
+  return v;
+};
 const firstNum = (...values) => {
   for (const value of values) if (isNum(value) && value > 0) return value;
   return NaN;
@@ -248,7 +256,8 @@ export class PaperRuntime {
 
   async fetchMarket() {
     const out = { symbols: {}, funding: {}, fees: null, errors: [], notes: [] };
-    const base = 'https://api.binance.com/api/v3/klines?interval=15m&limit=120&symbol=';
+    const base = 'https://api.binance.com/api/v3/klines?interval=1h&limit=300&symbol=';
+    const base4 = 'https://api.binance.com/api/v3/klines?interval=4h&limit=250&symbol=';
     const fund = 'https://fapi.binance.com/fapi/v1/premiumIndex';
     try {
       const rows = await this.getJSON(fund);
@@ -285,7 +294,7 @@ export class PaperRuntime {
       const brokerRow = bySymbol.get(symbol) || {};
       let candles = null;
       let via = 'binance';
-      let interval = '15m';
+      let interval = '1h';
       try {
         const bars = await this.getJSON(base + encodeURIComponent(symbol));
         candles = (Array.isArray(bars) ? bars : []).map((b) => ({
@@ -312,8 +321,14 @@ export class PaperRuntime {
         }
       }
       const quote = kraken.get(symbol) || {};
+      let h4 = [];
+      try {
+        const bars4 = await this.getJSON(base4 + encodeURIComponent(symbol));
+        h4 = (Array.isArray(bars4) ? bars4 : []).map((b) => ({ t: Number(b[0]), c: Number(b[4]) }))
+          .filter((c) => c.c > 0);
+      } catch (e) { out.errors.push(symbol + ' 4H — ' + redact(String((e && e.message) || e))); }
       out.symbols[symbol] = {
-        candles,
+        candles, h4,
         bid: firstNum(Number(brokerRow.bid1Price), quote.bid),
         ask: firstNum(Number(brokerRow.ask1Price), quote.ask),
         funding: Number.isFinite(out.funding[symbol]) ? out.funding[symbol] : NaN,
@@ -365,8 +380,13 @@ export class PaperRuntime {
       const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : NaN;
       const spreadBps = mid > 0 ? ((ask - bid) / mid) * 10000 : NaN;
       const fresh = this.clock.nowMs() - row.fetchedAt <= 90000;
+      const h4c = (row.h4 || []).map((b) => b.c);
+      const trend4h = h4c.length > 210
+        ? (emaLast(h4c, 50) > emaLast(h4c, 200) ? 'long' : emaLast(h4c, 50) < emaLast(h4c, 200) ? 'short' : null)
+        : null;
       out[symbol] = {
         available: fresh && isNum(last) && last > 0,
+        trend4h,
         stale: !fresh,
         last, sma20, sma50, rocPct, rvPct: rv * 100, zscore,
         atr: atr(candles), buyRatio: vol > 0 ? buy / vol : NaN,
@@ -561,6 +581,7 @@ export class PaperRuntime {
       return { ok: false, reason: 'DAILY_TRADE_LIMIT' };
     }
     if (consensus.strictChop || consensus.cascade) return { ok: false, reason: 'REGIME_OR_CASCADE' };
+    if (feature.trend4h && feature.trend4h !== consensus.bias) return { ok: false, reason: '4H_TREND_GATE' };
     if (!(consensus.edgeBps >= this.policy.minNetEdgeBps)) return { ok: false, reason: 'EDGE_BELOW_FLOOR' };
     if (!isNum(consensus.spreadBps) || consensus.spreadBps > this.policy.maxSpreadBps) {
       return { ok: false, reason: 'SPREAD_TOO_WIDE' };
