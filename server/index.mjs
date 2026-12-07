@@ -483,6 +483,7 @@ const server = createServer((req, res) => {
         symbol: t.symbol, side: t.side, pnl: t.pnl, reason: t.reason, closed_at: t.closedAt
       })),
       last_decision: s.last_decision || null,
+      paper_profile: s.paper_profile || null,
       roles: s.roles.map((r) => ({ id: r.id, status: r.status, runs: r.runs })),
       active_roles: s.active_roles,
       total_roles: s.total_roles,

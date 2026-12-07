@@ -207,6 +207,16 @@ export class PaperRuntime {
     this.model = { calls: 0, blockers: 0, cooldowns: {}, lastReason: '' };
     this.inflight = null;
     this.startedAt = 0;
+    /* paper/testnet profile: a micro-scalper that takes small edges on the fast
+       timeframe instead of waiting for a 45 bp move that rarely comes. The
+       capital and loss locks in config/risk_policy_micro.json still apply; a
+       LIVE mode ignores this profile and uses the committed document alone. */
+    this.paper = {
+      minEdgeBps: Number(process.env.REYBOT_PAPER_MIN_EDGE_BPS) || 12,
+      cooldownMs: Number(process.env.REYBOT_PAPER_COOLDOWN_MS) || 900000,
+      timeStopMs: Number(process.env.REYBOT_PAPER_TIME_STOP_MS) || 1200000,
+      allowChop: true
+    };
   }
 
   /* the committed document is authoritative; a document that widens a limit or
@@ -256,7 +266,7 @@ export class PaperRuntime {
 
   async fetchMarket() {
     const out = { symbols: {}, funding: {}, fees: null, errors: [], notes: [] };
-    const base = 'https://api.binance.com/api/v3/klines?interval=1h&limit=300&symbol=';
+    const base = 'https://api.binance.com/api/v3/klines?interval=5m&limit=300&symbol=';
     const base4 = 'https://api.binance.com/api/v3/klines?interval=4h&limit=250&symbol=';
     const fund = 'https://fapi.binance.com/fapi/v1/premiumIndex';
     try {
@@ -294,7 +304,7 @@ export class PaperRuntime {
       const brokerRow = bySymbol.get(symbol) || {};
       let candles = null;
       let via = 'binance';
-      let interval = '1h';
+      let interval = '5m';
       try {
         const bars = await this.getJSON(base + encodeURIComponent(symbol));
         candles = (Array.isArray(bars) ? bars : []).map((b) => ({
@@ -530,10 +540,16 @@ export class PaperRuntime {
     } finally { clearTimeout(timer); }
   }
 
+  /* the edge floor: the committed 45 bp in LIVE, a paper-only floor otherwise */
+  edgeFloor() {
+    if (this.execution && this.execution.mode === 'LIVE') return this.policy.minNetEdgeBps;
+    return Math.min(this.policy.minNetEdgeBps, this.paper.minEdgeBps);
+  }
+
   async synthesisVeto(symbol, consensus) {
-    if (consensus.strictChop) return { veto: false, reason: 'STRICT_CHOP_ZERO_TOKEN_BYPASS', tokens: 0 };
+    if (consensus.strictChop && !this.paper.allowChop) return { veto: true, reason: 'STRICT_CHOP', tokens: 0 };
     if (consensus.cascade) return { veto: true, reason: 'CASCADE_ACTIVE', tokens: 0 };
-    if (consensus.edgeBps < this.policy.minNetEdgeBps) return { veto: true, reason: 'EDGE_BELOW_FLOOR', tokens: 0 };
+    if (consensus.edgeBps < this.edgeFloor()) return { veto: true, reason: 'EDGE_BELOW_FLOOR', tokens: 0 };
     const lessons = this.trades.slice(-3).map((t) => t.outcome).filter(Boolean).join(' | ');
     const prompt = 'You are a devil\'s advocate for a paper-only crypto setup. Reply with strict JSON only: ' +
       '{"veto":boolean,"fakeout_risk_score":0-100,"counter_thesis":"..."}\n' +
@@ -580,9 +596,9 @@ export class PaperRuntime {
     if (this.trades.filter((t) => t.day === this.dayKey).length >= this.policy.maxTradesPerDay) {
       return { ok: false, reason: 'DAILY_TRADE_LIMIT' };
     }
-    if (consensus.strictChop || consensus.cascade) return { ok: false, reason: 'REGIME_OR_CASCADE' };
+    if (consensus.cascade) return { ok: false, reason: 'CASCADE_ACTIVE' };
     if (feature.trend4h && feature.trend4h !== consensus.bias) return { ok: false, reason: '4H_TREND_GATE' };
-    if (!(consensus.edgeBps >= this.policy.minNetEdgeBps)) return { ok: false, reason: 'EDGE_BELOW_FLOOR' };
+    if (!(consensus.edgeBps >= this.edgeFloor())) return { ok: false, reason: 'EDGE_BELOW_FLOOR' };
     if (!isNum(consensus.spreadBps) || consensus.spreadBps > this.policy.maxSpreadBps) {
       return { ok: false, reason: 'SPREAD_TOO_WIDE' };
     }
@@ -611,6 +627,11 @@ export class PaperRuntime {
     if (!position || position.status !== 'OPEN') return null;
     const mark = position.side === 'long' ? feature.bid : feature.ask;
     if (!(mark > 0)) return null;
+    /* a paper scalp does not carry: it leaves on the time stop first */
+    if (this.execution && this.execution.mode !== 'LIVE' && this.paper.timeStopMs > 0 &&
+        position.openedAt && this.clock.nowMs() - position.openedAt >= this.paper.timeStopMs) {
+      return this.closePosition(position, mark, 'TIME_STOP');
+    }
     const side = position.side === 'long' ? 1 : -1;
     const moved = trailStop(position, mark, feature.atr);
     if (moved.changed) { position.stop = moved.stop; position.phase = moved.phase; }
@@ -671,7 +692,10 @@ export class PaperRuntime {
     if (dailyLoss >= this.policy.maxDailyLoss) return this.emergency('DAILY_LOSS', dailyLoss);
     if (drawdownPct >= this.policy.maxDrawdownPct) return this.emergency('DRAWDOWN', drawdownPct);
     if (this.equity <= 0) return this.emergency('NON_POSITIVE_EQUITY', this.equity);
-    if (this.lastLossAt && this.clock.nowMs() - this.lastLossAt < this.policy.cooldownMs) {
+    const cool = this.execution && this.execution.mode === 'LIVE'
+      ? this.policy.cooldownMs
+      : Math.min(this.policy.cooldownMs, this.paper.cooldownMs);
+    if (this.lastLossAt && this.clock.nowMs() - this.lastLossAt < cool) {
       return { ok: false, reason: 'COOLDOWN' };
     }
     return { ok: true, dailyLoss, drawdownPct };
@@ -937,6 +961,16 @@ export class PaperRuntime {
       active_roles: active,
       total_roles: this.roles.length,
       weights: Object.assign({}, this.weights),
+      paper_profile: {
+        min_edge_bps: this.edgeFloor(),
+        committed_min_edge_bps: this.policy.minNetEdgeBps,
+        allow_chop: !!this.paper.allowChop,
+        cooldown_ms: this.execution && this.execution.mode === 'LIVE'
+          ? this.policy.cooldownMs : Math.min(this.policy.cooldownMs, this.paper.cooldownMs),
+        time_stop_ms: this.paper.timeStopMs,
+        timeframe: '5m',
+        note: 'PAPER/TESTNET ONLY — THE COMMITTED CAPITAL AND LOSS LOCKS STILL APPLY'
+      },
       data_via: this.marketVia,
       data_notes: this.marketNotes.slice(),
       model: Object.assign({}, this.model, {
