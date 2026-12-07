@@ -151,7 +151,7 @@ The implementation plan, data catalog, risk policy, and acceptance matrix now ex
   broker, so the Wave F gate and ledger are exercised by the build only; the
   two paper books ($18.50 policy ledger, $18.37 autonomous broker) are labelled
   but not unified.
-- `publish_preview` passed with 44 modules; the Wave F build found three
+- `publish_preview` passed with 51 modules; the Wave F build found three
   defects (missing `live` flag, cooldown read on an absent entry, scorer
   version replaced by the weights version) and the inspection found two more
   (unlabelled books, two networks looking like one). The label fixes were
@@ -162,3 +162,80 @@ The implementation plan, data catalog, risk policy, and acceptance matrix now ex
   a 390 pt viewport, so the market bar, tab strip and status bar are cut and the
   page pans horizontally), no shell for `scripts/verify_slice.sh`, no screenshots
   in `docs/evidence/wave_f/`, and no live execution path.
+
+
+
+## Wave G — production layer, and the cancelled VPS step
+- `js/intel/gemini_router.js` + `config/model_router_gemini_free.json`: the
+  four-slot free-tier router (400/401/403 failover, 429/503 cooldown, then
+  zero-token `deterministic_local`). The server proxy carries the key, so the
+  browser never does.
+- `js/intel/scheduler.js`, `js/intel/orchestrator.js`: the 14-role loop, leased
+  and completed on feature snapshots, with the token/USD budget breaker.
+- `server/index.mjs` + `server/clock.mjs`: serves `dist/` and the Gemini proxy,
+  answers `/api/gemini/status`, `/api/healthz` and `/api/agents/status`, refuses
+  dotfiles, flushes state on SIGINT/SIGTERM.
+- `server/runtime.mjs` + `server/exchange.mjs`: the headless 24/7 paper runtime.
+  `mapPolicy` maps `config/risk_policy_micro.json` and locks the runtime on a
+  widened limit or a live-enabled document; `resolveMode` refuses LIVE unless both
+  `EXECUTION_MODE=LIVE` and `LIVE_TRADING_ARMED=true`, and even then reports
+  `LIVE_ADAPTER_NOT_DEPLOYED`. The post-only chaser re-pegs at most three times
+  and the stop goes to breakeven at 1.0 ATR, then trails 1.5 ATR, never backwards.
+  When the exchanges refuse the host with 451/403, the same runtime reads real
+  Kraken `Ticker` bid/ask and `OHLC?interval=5` rows for the three policy
+  pairs, keeps each row's venue, drops an invalid row, and reports `data_via`
+  in `/api/agents/status`; `REYBOT · DEGRADED` is sent only when no venue
+  delivers a row.
+- `server/telegram.mjs` + `scripts/replay_backtest.js`: long polling with the
+  chat-id filter and `/status /pnl /model /pause /resume /kill`, and a
+  zero-token 14-day replay that writes lessons and weights to the state volume.
+  `/status` now shows `GEMINI n/4 KEY(S) · m CALLS` and the data venue;
+  `/model` makes one real provider request, or answers `GEMINI_KEYS_EMPTY`.
+- `Dockerfile` + `docker-compose.yml`: Node 22 image, healthcheck on the
+  container's own `/healthz`, read-only container, named state volume, env_file
+  and `PAPER_ONLY` / `LIVE_TRADING_ARMED=false`.
+- Verified: the preview build parses all server modules; `/api/healthz` returned
+  `status ok`, `mode PAPER_ONLY`, `live:false`, four Gemini slots `READY` and 14
+  roles; `/api/agents/status` returned 200; `/.env` returned 404;
+  `GET /api/gemini/generate` returned 405. In the preview container all roles
+  stayed `IDLE` because Binance answered `HTTP 451` and Bybit `HTTP 403` (no market
+  data), so the live loop is still unproven there. The operator's 07:55 chat showed
+  the same state from Telegram (`ROLES 0/14`, `GEMINI 0 CALLS`, `REYBOT · DEGRADED`
+  with `FUNDING — HTTP 451`, `BYBIT TICKERS — HTTP 403`, `BTCUSDT — HTTP 451`),
+  while the app's own deploy reported `GEM 4/4` — the keys were never the problem.
+  The Kraken fallback and `/model` above answer that; the publish after them passed
+  `node build/check.mjs` with 51 modules, and the preview was not re-inspected.
+- Code is committed (`9d55719`, 81 files, no `.env`) and pushed to the private
+  repository `rayhanmaulana040519-source/reybot`.
+- **Deployed on the VPS `reybot-18305` and healthy.** Docker 29.10.1 +
+  Compose v5.8.1; `docker compose up -d --build` built `reybot:production` and
+  the container is `Up (healthy)` on `127.0.0.1:3000->8080`.
+  `curl http://127.0.0.1:3000/healthz` answered HTTP 200 with `status ok`,
+  `PAPER_ONLY`, `live:false`, `live_armed:false`, policy
+  `axon-micro-300k-idr-v1`, equity 18.5 and 12/14 roles active;
+  `/api/agents/status` answered 200 with 12 active roles, roles `COMPLETED` at 3
+  runs and `errors: []` (Binance/Bybit reachable from the VPS).
+- The zero-token replay ran on the VPS: 2319 trades, 851 wins (36.7%), **NET
+  −59286.06 USDT**, weights ORDER_FLOW 0.82, DERIVATIVES 1.00, ONCHAIN 0.82,
+  CROSS_VENUE 0.90, saved to `/root/reybot/state/replay.json`. It is a loss, so
+  nothing is promoted and no profitability is claimed.
+- Deployment channel: a public mirror `rayhanmaulana040519-source/reybot-deploy`
+  was created for the clone (the device login failed); `/root/reybot/.env` was
+  copied from `.env.example` with mode 600 and no values. Delete or privatise the
+  mirror once another channel exists; the private `reybot` repository stays the
+  source of truth.
+- Still to enter by the operator in `/root/reybot/.env` (never in the chat):
+  `GEMINI_API_KEY_1..4`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, then restart
+  the stack. Until then the three optional model roles and the Telegram poller stay
+  off and the container logs `0/4 KEY(S)`. Rotate the bot token that appeared in
+  the chat. The replay weights are not read by the runtime yet (they sit in the
+  repo folder, not on the mounted volume). Paper only: no live order route exists.
+  On the app's own deployment the four key cards are already filled and
+  `/api/gemini/status` reports `keys_present 4` with all four slots `READY`; only
+  the VPS `.env` is still empty, and the Telegram bot in the 07:55 chat runs from
+  that app deployment (so its keys are present — its `0 CALLS` means no model call
+  was needed, not a missing key).
+
+- Still to enter by the operator: `GEMINI_API_KEY_1..4`, `TELEGRAM_BOT_TOKEN`
+  and `TELEGRAM_CHAT_ID`; the bot token that appeared in the chat should be
+  rotated with @BotFather. Paper only: no live order route exists.

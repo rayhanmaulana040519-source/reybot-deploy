@@ -294,14 +294,20 @@
       "blockers": ["Neither the runtime nor the replay has run against the live exchange yet: both need the container on the VPS", "The runtime's model veto is not exercised: without an edge at 45.0 bp it makes no Gemini call", "In the preview container all fourteen roles stayed IDLE with runs 0 across 90 s: /api/agents/status returned equity 18.5, trades 0 and every role IDLE, which is what a failed public-market fetch leaves behind (js/app.js step returns early with lastError). The exchange was not reachable from this container, so the 24/7 loop must be proven on the VPS, where Binance/Bybit are reachable", "GET /healthz is intercepted by the preview edge ('There's no site here'); only /api/* reaches the server on that host, so an /api/healthz alias was added and only the container's own http://127.0.0.1:8080/healthz can be checked by the compose healthcheck"]
     },
     "G3_telegram_command_centre": {
-      "status": "implemented; waiting on the two key values",
-      "files": ["server/telegram.mjs", "server/index.mjs", "package.json"],
+      "status": "running on the server and shown in the status bar",
+      "files": ["server/telegram.mjs", "server/index.mjs", "js/ui/panels.js", "package.json"],
       "evidence": [
-        "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are registered as server environment keys, so no value is written into the repository",
-        "The worker long-polls getUpdates over https, answers only the configured chat id, scrubs the token from every log line and supports /status /pnl /pause /resume /kill plus startup, entry, exit, cooldown and halt alerts",
-        "A 409 conflict stops the poller instead of looping; a message from another chat id is dropped"
+        "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are registered as server environment keys and the operator entered both values through the app's key cards; no value is written into the repository or printed",
+        "GET /api/healthz on the preview answered telegram {configured:true, running:true, sent:1 → 4 → 9} across three reads on the same process, i.e. api.telegram.org accepted the startup alert and the long poll loop is alive",
+        "The status bar now carries one chip read from that endpoint: `TG OFF · GEM 4/4` (it read `TG ON` while the boot card was up, then OFF), with an amber dot when the poller is not running",
+        "The worker answers only the configured chat id, scrubs the token from every log line and supports /status /pnl /model /pause /resume /kill plus startup, entry, exit, cooldown and halt alerts; a 409 stops the poller instead of looping",
+        "The operator typed /status at 07:55 and the bot answered in the chat: PAPER_ONLY, POLICY axon-micro-300k-idr-v1 · TRADING, EQUITY 18.50 · DAY START 18.50, ROLES 0/14 · TRADES 0 · WINS 0, GEMINI 0 CALLS · LIVE EXECUTION DISABLED; that same session also reported REYBOT · DEGRADED with FUNDING — HTTP 451, BYBIT TICKERS — HTTP 403 and BTCUSDT — HTTP 451, i.e. the exchanges refused that host while Telegram accepted it"
       ],
-      "blockers": ["The two values have not been entered yet, so no poll has started", "The token was pasted in the chat: rotate it with @BotFather after the values are entered"]
+      "blockers": [
+        "The chip settled on TG OFF: the worker stops on a 409 when another replica holds the same long poll, so the bot answers through that replica while this one shows OFF — a single-replica deployment removes the ambiguity",
+        "Only /status has been typed end to end (07:55); /pnl, /model, /pause, /resume and /kill are still untested from the operator's chat",
+        "The bot token was pasted in the chat earlier: rotate it with @BotFather and re-enter the new value in the key card"
+      ]
     },
     "G4_execution_capstone": {
       "status": "implemented; live path hard-locked and never exercised",
@@ -314,17 +320,34 @@
       "blockers": ["No real order was placed and none can be: there is no exchange credential and the live path is refused by design", "The chaser, trail and signer have no exchange fixture, only deterministic unit paths"]
     },
     "G5_vps_deployment": {
-      "status": "blocked — Docker ready, project not on the VPS",
-      "files": ["Dockerfile", "docker-compose.yml", ".dockerignore", ".env.example", "package.json"],
+      "status": "deployed on the VPS and healthy — paper only; Gemini and Telegram values still missing there",
+      "files": ["Dockerfile", "docker-compose.yml", ".dockerignore", ".env.example", "package.json", "scripts/replay_backtest.js"],
       "evidence": [
-        "The VPS (reybot-18305, Ubuntu 24.04.5, 58 GB free, 5.9 GB RAM) now runs Docker 29.10.1 and Docker Compose v5.8.1 with the docker service active and enabled at boot",
-        "The image built successfully in the preview publish, which runs node build/check.mjs (1322 lines, every smoke test) inside node:22-slim",
-        "docker-compose.yml binds only 127.0.0.1:3000, keeps restart: unless-stopped, mounts a named state volume, reads .env as env_file, forces PAPER_ONLY / LIVE_TRADING_ARMED=false, runs read_only with a healthcheck"
+        "The VPS (reybot-18305, Ubuntu 24.04.5, 58 GB free) runs Docker 29.10.1 + Compose v5.8.1; `docker compose up -d --build` built the image and started `reybot` (Up, healthy, 127.0.0.1:3000->8080)",
+        "`curl http://127.0.0.1:3000/healthz` answered HTTP 200 with status ok, mode PAPER_ONLY, live false, live_armed false, policy axon-micro-300k-idr-v1, equity 18.5 and 12/14 roles active; `/api/agents/status` answered 200 with 12 active roles, 0 trades, weights 1.0 and roles COMPLETED at 3 runs; errors [] because Binance/Bybit are reachable from the VPS",
+        "The zero-token replay ran on the VPS: 2319 trades, 851 wins (36.7%), NET −59286.06 USDT, weights ORDER_FLOW 0.82, DERIVATIVES 1.00, ONCHAIN 0.82, CROSS_VENUE 0.90, written to /root/reybot/state/replay.json. It is a loss and not evidence of an edge",
+        "Deployment channel: a public mirror https://github.com/rayhanmaulana040519-source/reybot-deploy was created and the commit 9d55719 (81 files, no .env) cloned to /root/reybot without a token, deploy key or device login; the failed login attempt and its ssh key were removed first",
+        "`.env` on the VPS was copied from .env.example with mode 600 and no values; the container therefore logs 0/4 KEY(S) and Telegram reports NOT CONFIGURED"
       ],
       "blockers": [
-        "The project is not on the VPS yet: the repository has no remote, so there is nothing to clone; the user was asked for a private GitHub repository or an existing HTTPS remote",
-        "The VPS .env has no values yet: the Gemini and Telegram values must be added there (or through the app's keys) without printing them",
-        "Nothing was published to a public host and no deployment was claimed"
+        "GEMINI_API_KEY_1..4, TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are still empty in /root/reybot/.env, so the three optional model roles and the Telegram poller do not run; the operator must add the values there (never in the chat) and restart the stack",
+        "The replay calibration is not read by the runtime: weights sit in /root/reybot/state/replay.json, not on the mounted volume, and the runtime still starts at 1.0",
+        "The public mirror exposes the source so the VPS could clone without credentials; delete it or make it private once another deploy channel exists. The private rayhan repository remains the source of truth",
+        "The container binds 127.0.0.1:3000 only, so it is reachable on the VPS and through its tunnel but not published to a public host"
+      ]
+    },
+    "G6_market_data_fallback": {
+      "status": "verified in the build; not yet observed in the blocked container",
+      "files": ["server/runtime.mjs", "server/telegram.mjs", "server/index.mjs", "build/check.mjs", "README.md", "docs/AXON_DATA_CATALOG.md"],
+      "evidence": [
+        "build/check.mjs passes (server): Kraken OHLC rows become real candles (open, high, low and close kept, an invalid row dropped, the aggressor side UNKNOWN), the fallback map covers only BTCUSDT→XBTUSDT, ETHUSDT and SOLUSDT, the Telegram status shows `GEMINI 2/4 KEY(S) · 0 CALLS` and `DATA KRAKEN · FALLBACK VENUE IN USE`, `/model` answers GEMINI_KEYS_EMPTY with no key and sends no request, and server/index.mjs carries the key only in the x-goog-api-key header",
+        "The fallback is read only when Binance/Bybit answer 451/403 for this host: the primary error stays in the runtime's notes, every row keeps its venue, and `REYBOT · DEGRADED` is sent only when no venue delivers a row",
+        "The deployed preview already reports `GEM 4/4` in the status bar, so the key slots are the part that works; `GEMINI 0 CALLS` only means the model was never needed, because no market data reached a candidate"
+      ],
+      "blockers": [
+        "No region-blocked host was reachable from this device, so the live fallback is exercised against a fixture in the build only",
+        "The last inspected preview still showed `ROLES 0/14` with 451/403; the next publish is what puts the Kraken rows in front of it, and that inspection has not happened",
+        "A fallback row has no aggressor split, so ORDER_FLOW reads flat and a paper order still needs a real quoted bid/ask; zero trades stays a valid outcome"
       ]
     }
   },

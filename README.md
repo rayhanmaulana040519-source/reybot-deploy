@@ -26,6 +26,7 @@ marks the affected data stale — it never invents a number to fill the gap.
 | Bybit spot REST | `api.bybit.com/v5/market/tickers?category=spot` | cross-exchange quotes when the ticker stream is silent (5 s) |
 | Bybit instruments | `api.bybit.com/v5/market/instruments-info?category=spot` | the authoritative spot pair catalog (5 min) |
 | CoinGecko | REST `/api/v3/global` | total market cap, 24h volume, BTC/ETH dominance |
+| Kraken (server fallback) | REST `api.kraken.com/0/public` | real bid/ask (`Ticker`) and 5-minute OHLC for the three policy pairs when Binance and Bybit refuse this host |
 
 The MKT CAP statistic displays a linked “Powered by CoinGecko” attribution. API use remains subject to the selected plan, rate limits, storage and redistribution terms; review the applicable terms before public or commercial distribution.
 
@@ -102,6 +103,14 @@ A provider key lives in this app's own server's environment and nowhere else.
   the chat. `.env` is only for a host that serves the repository root (a local
   run): it is gitignored, never published, and `.env.example` lists the four
   slots and the model name for reference.
+* Telegram commands: `/status` (mode, policy, equity and day start, roles,
+  trades, the `GEMINI n/4 KEY(S) · m CALLS` line and the data venue), `/pnl`,
+  `/model` (one real provider request that proves the four slots, or
+  `GEMINI_KEYS_EMPTY` without a key), `/pause`, `/resume` and `/kill`.
+  `REYBOT · DEGRADED` is a market-data alert (`FUNDING — HTTP 451`,
+  `BYBIT TICKERS — HTTP 403`, `BTCUSDT — HTTP 451` on a blocked region), not a
+  code error: the runtime keeps answering, falls back to Kraken, and stays paper
+  only — zero trades is a valid state.
 
 ### Still blocked on purpose (no fake substitutes)
 
@@ -119,6 +128,20 @@ Funding rate and open interest are polled from the Binance futures REST API
 
 If an exchange is geo-blocked or CORS-refused, the boot screen names the exact
 failure and offers to continue with degraded data. Nothing is simulated.
+
+### Server-side market-data fallback
+
+The server's 24/7 paper runtime survives a region block: when Binance and Bybit
+answer `HTTP 451` (Unavailable For Legal Reasons) or `HTTP 403` (Forbidden) for
+its host, `server/runtime.mjs` reads the same instruments from
+`api.kraken.com/0/public` — real bid/ask from `Ticker` and the real 5-minute
+`OHLC` series (`BTCUSDT → XBTUSDT`). Every row keeps its venue (`data_via`), a
+row whose OHLC is invalid or shorter than 60 bars is dropped rather than filled
+in, and a paper order still needs a real quoted bid/ask with an ATR-sized stop,
+so the loop degrades honestly instead of inventing a price. `/api/agents/status`
+reports `data_via` and `data_notes`, and `/status` in Telegram shows
+`DATA KRAKEN`; `REYBOT · DEGRADED` is sent only when no venue (primary or
+fallback) delivers a row.
 
 ---
 
@@ -294,7 +317,7 @@ AGENTS.md, CLAUDE.md    agent working agreement and its mirror
 docs/                   implementation, data, risk, acceptance and evidence records
 ```
 
-`npm run build` parses 44 modules with the real ESM parser, runs smoke checks
+`npm run build` parses 51 modules with the real ESM parser, runs smoke checks
 for candle deltas, source attribution, malformed feed rejection, the injected
 clock and exact decimals, the normalized event envelope, adapter capabilities, the
 risk-policy document, the SSRF guard, the instrument registry and the read APIs,
@@ -497,7 +520,7 @@ Nothing here is a profitability claim, and no live order can be placed.
   two-column cells running past a phone viewport; the workspace now stacks at
   ≤700 px with scrolling tab strips and one-column cells, and the page no longer
   pans sideways.
-* `npm run build` passes with 44 modules and every Wave F assertion;
+* `npm run build` passes with 51 modules and every Wave F assertion;
   `npm run verify` still needs a shell, and there is no screenshot under
   `docs/evidence/wave_f/`.
 

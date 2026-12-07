@@ -118,6 +118,13 @@ if grep -n "?key=\|&key=" server/index.mjs; then
   echo "THE GEMINI KEY MUST NEVER TRAVEL IN A URL QUERY" >&2
   exit 1
 fi
+test -f server/runtime.mjs
+test -f server/telegram.mjs
+grep -q "api.kraken.com" server/runtime.mjs
+grep -q "KRAKEN_PAIRS" server/runtime.mjs
+grep -q "candlesFromSeries" server/runtime.mjs
+grep -q "/model" server/telegram.mjs
+grep -q "GEMINI_KEYS_EMPTY" server/telegram.mjs
 
 echo "-- 7/7 portability guard: no raw Date.now in the governed layers"
 if grep -R "Date\.now()" js/data js/trade js/api js/chart/engine.js | grep -v "contracts.js"; then

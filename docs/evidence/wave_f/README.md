@@ -4,7 +4,7 @@ No screenshots are stored here: the inspector's pictures stay in the chat and
 cannot be written as project files, and `scripts/verify_slice.sh` needs a shell
 this environment does not provide.
 
-What ran: `publish_preview` — 44 modules parsed and every deterministic
+What ran: `publish_preview` — 51 modules parsed and every deterministic
 assertion passed, including the Wave F cases:
 
 * a 5.50 USDT BTCUSDT `PAPER_ONLY` intent passes the risk gate; a duplicate
@@ -30,7 +30,14 @@ assertion passed, including the Wave F cases:
   HTTP 429 with `Retry-After: 120` cools the router, answers from
   `deterministic_local` after exactly one request and recovers at 120 s; empty
   keys report `GEMINI_KEYS_EMPTY` with no request at all; the router status
-  carries no key value.
+  carries no key value;
+* when Binance and Bybit answer `451`/`403` for the server's host, real Kraken
+  `Ticker` bid/ask and `OHLC?interval=5` rows still fill the three policy
+  pairs, an invalid row is dropped rather than filled in, every row keeps its
+  venue, and `REYBOT · DEGRADED` is sent only when no venue delivers a row;
+  `/status` shows `GEMINI n/4 KEY(S) · m CALLS` and `DATA KRAKEN · FALLBACK
+  VENUE IN USE`, and `/model` with no key answers `GEMINI_KEYS_EMPTY` and sends
+  no request.
 
 What did not run: no browser E2E automation, no screenshots saved into this
 folder, and no live order path exists. Read-only inspection evidence:

@@ -1490,6 +1490,23 @@ export function mountUI(ctx) {
 
   /* ---------------------------------------------------------- status bar */
 
+  /* the server's own Telegram poller and Gemini slots, read from this origin;
+     a host that does not run the server simply leaves the two chips at — */
+  let serverStatus = null;
+  const pollServerHealth = () => {
+    fetch(new URL('../../api/healthz', import.meta.url), { cache: 'no-store' })
+      .then((r) => r.json().catch(() => null))
+      .then((j) => {
+        const next = j && typeof j === 'object' ? j : null;
+        const was = serverStatus && serverStatus.telegram ? serverStatus.telegram.running : false;
+        serverStatus = next;
+        if (!next || was !== !!(next.telegram && next.telegram.running)) renderStatus();
+      })
+      .catch(() => { serverStatus = null; });
+  };
+  const serverTimer = setInterval(pollServerHealth, 30000);
+  pollServerHealth();
+
   function renderStatus() {
     const health = feed.health();
     const stats = feed.stats();
@@ -1549,6 +1566,19 @@ export function mountUI(ctx) {
           ? lastErr.source + ': ' + lastErr.message + ' · last seen ' + fmt.clock(lastErr.ts)
           : 'no source errors recorded'
       }, dot(health.errors === 0), 'ERR ' + health.errors),
+      h('span', {
+        class: 'sb',
+        title: serverStatus
+          ? 'server Telegram poller · ' +
+            (serverStatus.telegram ? serverStatus.telegram.sent + ' SENT' : 'NO TELEGRAM STATUS')
+          : 'no /api/healthz on this host'
+      }, dot(!!(serverStatus && serverStatus.telegram && serverStatus.telegram.running)),
+        'TG ' + (serverStatus && serverStatus.telegram
+          ? (serverStatus.telegram.configured ? (serverStatus.telegram.running ? 'ON' : 'OFF') : 'NOT SET')
+          : '—'),
+        ' · GEM ' + (serverStatus && serverStatus.gemini
+          ? serverStatus.gemini.keys_present + '/4'
+          : '—')),
       h('span', { class: 'sb' }, 'TRADES ' + p.trades + ' · WIN ' + (isNum(p.winRate) ? p.winRate.toFixed(0) + '%' : '—')),
       h('span', { class: 'sb' }, 'EQUITY ' + fmt.usd(broker.equity())),
       h('span', {

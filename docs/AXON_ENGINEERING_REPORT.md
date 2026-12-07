@@ -47,7 +47,7 @@ stays `PAPER_ONLY`; nothing in Wave F can place a live order.
   ranked (rank index 63) and carries both the scorer and weights versions; an
   expired signal is rejected with `SIGNAL_TTL_EXPIRED`; a signalled instrument
   honours its cooldown and an un-signalled one does not start in cooldown.
-- **F5 UI/gate — verified for rendering, blocked on layout.** 44 modules parse.
+- **F5 UI/gate — verified for rendering, blocked on layout.** 51 modules parse.
   A read-only inspection opened ALPHA, AGENT, EXEC and RISK from both the tab
   strip and the ⌘K palette: each showed its meta line, amber notice, cells and
   sections, with no blank panel and no uncaught error, and the palette lists 21
@@ -67,6 +67,15 @@ stays `PAPER_ONLY`; nothing in Wave F can place a live order.
   was entered here, no real request was made, and the status-bar/AGENT label was
   not read on screen. The preview never receives `.env`, so there the terminal
   reports `GEMINI_KEYS_EMPTY` unless the host injects `window.AXON_ENV`.
+- **F7 market-data fallback — verified in the build, blocked live.**
+  `server/runtime.mjs` reads real Kraken `Ticker` bid/ask and
+  `OHLC?interval=5` rows when Binance/Bybit answer 451/403 for the host, keeps
+  each row's venue, drops an invalid row instead of inventing it, and reports
+  `data_via`/`data_notes`; `server/telegram.mjs` adds `/model` and the
+  `GEMINI n/4 KEY(S)` line. The build exercises it against a fixture; the
+  07:55 chat showed the failure it answers (`FUNDING — HTTP 451`, `BYBIT
+  TICKERS — HTTP 403`, `BTCUSDT — HTTP 451`, `ROLES 0/14`) and the preview
+  was not re-inspected after this publish.
 
 ## 4. Defects found and fixed
 1. **The gate rejected every compliant intent.** `POLICY` had no `live` flag and

@@ -26,7 +26,7 @@ export class TelegramWorker {
     this.sent = 0;
     this.failures = 0;
     this.lastError = '';
-    this.commands = ['/status', '/pnl', '/pause', '/resume', '/kill'];
+    this.commands = ['/status', '/pnl', '/model', '/pause', '/resume', '/kill'];
   }
 
   safe(text) {
@@ -83,8 +83,37 @@ export class TelegramWorker {
       'POLICY ' + s.policy_id + ' · ' + (s.halted ? 'HALTED ' + s.halt_reason : s.paused ? 'PAUSED' : 'TRADING'),
       'EQUITY ' + Number(s.equity).toFixed(2) + ' USDT · DAY START ' + Number(s.day_start).toFixed(2),
       'ROLES ' + active + '/' + s.total_roles + ' · TRADES ' + s.trades + ' · WINS ' + s.wins,
-      'GEMINI ' + (s.model && s.model.calls ? s.model.calls + ' CALLS' : '0 CALLS') +
-        ' · LIVE EXECUTION DISABLED'
+      'GEMINI ' + (Number(s.model && s.model.keys) || 0) + '/4 KEY(S) · ' +
+        (s.model && s.model.calls ? s.model.calls + ' CALLS' : '0 CALLS') +
+        ' · LIVE EXECUTION DISABLED',
+      'DATA ' + (s.data_via ? String(s.data_via).toUpperCase() : '—') +
+        (s.data_notes && s.data_notes.length ? ' · FALLBACK VENUE IN USE' : '')
+    ].join('\n');
+  }
+
+  /* one real request to the provider so the four slots can be proved, never a
+     key value: only the model, the slot count and the provider's answer */
+  async modelText() {
+    const s = this.runtime ? this.runtime.status() : null;
+    if (!s) return 'REYBOT · RUNTIME NOT MOUNTED';
+    const keys = Number(s.model && s.model.keys) || 0;
+    const name = String((s.model && s.model.name) || 'gemini-3.5-flash-lite');
+    if (!keys) {
+      return [
+        '<b>REYBOT · MODEL ROUTER</b>',
+        'SLOTS 0/4 · GEMINI_KEYS_EMPTY · ' + name,
+        'ENTER EACH KEY IN THE APP\'S KEY CARD OR /root/reybot/.env — NEVER IN THIS CHAT',
+        'THE DETERMINISTIC PROVIDER ANSWERS UNTIL THEN · PAPER ONLY'
+      ].join('\n');
+    }
+    const answer = await this.runtime.askModel('Reply with the single word READY.');
+    return [
+      '<b>REYBOT · MODEL ROUTER</b>',
+      'SLOTS ' + keys + '/4 KEY(S) · ' + name,
+      answer.ok
+        ? 'PROVIDER OK · "' + String(answer.text || '').slice(0, 80) + '"'
+        : 'DETERMINISTIC_LOCAL · ' + String(answer.reason || 'UNAVAILABLE'),
+      'NO CHAIN-OF-THOUGHT STORED · PAPER ONLY'
     ].join('\n');
   }
 
@@ -122,6 +151,7 @@ export class TelegramWorker {
     }
     if (command === '/status') await this.send(this.statusText());
     else if (command === '/pnl') await this.send(this.pnlText());
+    else if (command === '/model') await this.send(await this.modelText());
     else if (command === '/pause') {
       this.runtime.setPaused(true, 'TELEGRAM OPERATOR');
       await this.send('<b>REYBOT · TRADING_PAUSED</b>\nOPEN PAPER POSITIONS WERE CLOSED · LIVE EXECUTION DISABLED');
