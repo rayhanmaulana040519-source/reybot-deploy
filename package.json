@@ -10,6 +10,7 @@
     "verify": "bash scripts/verify_slice.sh",
     "start": "node server/index.mjs",
     "replay": "node scripts/replay_backtest.js",
-    "optimize": "node scripts/optimize_strategy.js"
+    "optimize": "node scripts/optimize_strategy.js",
+    "council": "node scripts/council_replay.js"
   }
 }
