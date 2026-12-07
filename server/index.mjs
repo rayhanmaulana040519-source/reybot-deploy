@@ -148,9 +148,9 @@ const MARKET_INTERVALS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1
 /* the chart's own candles: the container reads the public kline feed and the
    page reads this server. A refused read is an error, never a made-up candle. */
 async function marketKlines(query) {
-  const symbol = String(query.get('symbol') || '');
-  const interval = String(query.get('interval') || '');
-  const limit = Math.max(1, Math.min(1000, Number(query.get('limit')) || 300));
+  const symbol = String(query.searchParams.get('symbol') || '');
+  const interval = String(query.searchParams.get('interval') || '');
+  const limit = Math.max(1, Math.min(1000, Number(query.searchParams.get('limit')) || 300));
   if (MARKET_SYMBOLS.indexOf(symbol) < 0) throw new Error('SYMBOL_NOT_ALLOWED');
   if (!MARKET_INTERVALS.has(interval)) throw new Error('INTERVAL_NOT_ALLOWED');
   const url = 'https://api.binance.com/api/v3/klines?symbol=' + encodeURIComponent(symbol) +
