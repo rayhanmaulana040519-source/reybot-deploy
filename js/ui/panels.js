@@ -1577,7 +1577,9 @@ export function mountUI(ctx) {
           ? (serverStatus.telegram.configured ? (serverStatus.telegram.running ? 'ON' : 'OFF') : 'NOT SET')
           : '—'),
         ' · GEM ' + (serverStatus && serverStatus.gemini
-          ? serverStatus.gemini.keys_present + '/4'
+          ? (Number(serverStatus.gemini.keys_present) > 0
+            ? serverStatus.gemini.keys_present + '/4'
+            : 'DET')
           : '—')),
       h('span', { class: 'sb' }, 'TRADES ' + p.trades + ' · WIN ' + (isNum(p.winRate) ? p.winRate.toFixed(0) + '%' : '—')),
       h('span', { class: 'sb' }, 'EQUITY ' + fmt.usd(broker.equity())),
