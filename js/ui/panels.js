@@ -1682,7 +1682,10 @@ export function mountUI(ctx) {
             : 'DET')
           : '—')),
       h('span', { class: 'sb' }, 'TRADES ' + p.trades + ' · WIN ' + (isNum(p.winRate) ? p.winRate.toFixed(0) + '%' : '—')),
-      h('span', { class: 'sb' }, 'EQUITY ' + fmt.usd(broker.equity())),
+      h('span', {
+        class: 'sb',
+        title: 'local browser paper book, kept for the ticket preview; the execution host book is the SRV chip and the large equity readout'
+      }, 'LOCAL ' + fmt.usd(broker.equity())),
       h('span', {
         class: 'sb',
         title: broker.policyId + ' · PAPER_ONLY · LIVE EXECUTION DISABLED'
