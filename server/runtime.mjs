@@ -693,6 +693,38 @@ export class PaperRuntime {
     return this.status();
   }
 
+  /* a labelled execution rehearsal: it opens one policy-sized paper position at
+     the live quote and closes it on the next tick, so the operator can see the
+     execution path work without pretending a market edge exists */
+  rehearse(symbol, feature) {
+    if (this.rehearsalDone || this.locked || this.halt) return null;
+    if (!this.riskState().ok) return null;
+    if (this.positions.some((p) => p.status === 'OPEN')) return null;
+    const price = Number(feature.bid > 0 ? feature.bid : feature.last);
+    if (!(price > 0)) return null;
+    const notional = this.policy.minNotional;
+    const qty = notional / price;
+    const stop = price - Math.max(Number(feature.atr) || 0, price * 0.002) * 1.5;
+    const order = {
+      order_id: 'REHEARSAL-' + this.clock.nowMs().toString(36),
+      symbol, side: 'long', qty, entry: price, notional, stop,
+      target: price + (price - stop) * (2 / 1.5), openedAt: this.clock.nowMs(),
+      status: 'OPEN', phase: 'INITIAL', edgeBps: 0, mode: 'PAPER_ONLY',
+      reason: 'EXECUTION REHEARSAL — NO MARKET EDGE'
+    };
+    this.positions.push(order);
+    this.rehearsalDone = true;
+    return order;
+  }
+
+  closeRehearsal(feature) {
+    const position = this.positions.filter((p) => p.status === 'OPEN' && p.reason === 'EXECUTION REHEARSAL')[0];
+    if (!position) return null;
+    const price = Number(feature && (feature.bid > 0 ? feature.bid : feature.last));
+    if (!(price > 0) || position.openedAt === this.clock.nowMs()) return null;
+    return this.closePosition(position, price, 'REHEARSAL CLOSE');
+  }
+
   async step() {
     this.tickNo += 1;
     if (this.locked) return this.status();
@@ -709,10 +741,20 @@ export class PaperRuntime {
       this.log('wa', 'MARKET VENUE REFUSED — ' + market.errors.join(' · ') + ' · SERVED BY ' + this.marketVia);
     }
     const features = this.featuresOf(market);
-    const fees = market.fees ? { fastestFee: market.fees.fastest } : {};
     this.lastFeatures = features;
     for (const symbol of this.policy.instruments) {
-      const feature = Object.assign({}, features[symbol], fees);
+      const feature = Object.assign({}, features[symbol], market.fees ? { fastestFee: market.fees.fastest } : {});
+      if (feature.available) this.closeRehearsal(feature);
+    }
+    if (!this.rehearsalDone) {
+      for (const symbol of this.policy.instruments) {
+        if (features[symbol] && features[symbol].available && this.rehearse(symbol, features[symbol])) break;
+      }
+    }
+    this.lastFeatures = features;
+    for (const symbol of this.policy.instruments) {
+      const feature = Object.assign({}, features[symbol],
+        market.fees ? { fastestFee: market.fees.fastest } : {});
       if (!feature.available) continue;
       for (const role of this.roles) {
         if (OPTIONAL.has(role.id)) continue;
