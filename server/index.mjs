@@ -346,6 +346,17 @@ function rateLimited(req) {
   return row.count > RATE_MAX;
 }
 
+/* the MT5 bridge writes its own state on the shared volume; this host only
+   reads it, so a broker account is never traded from two places */
+const MT5_STATE = join(process.env.REYBOT_STATE_DIR || 'state', 'mt5-state.json');
+async function readMt5State() {
+  try {
+    const raw = await readFile(MT5_STATE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) { return null; }
+}
+
 const server = createServer((req, res) => {
   const raw = String(req.url || '/');
   const pathname = raw.split('?')[0];
@@ -492,6 +503,24 @@ const server = createServer((req, res) => {
     });
     return;
   }
+  if (pathname === '/api/mt5/state') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    readMt5State().then((state) => {
+      sendJSON(res, 200, {
+        available: !!state,
+        venue: 'MT5 HFM CENT',
+        symbol: process.env.MT5_SYMBOL || 'XAUUSDc',
+        currency: 'USC',
+        live_armed: String(process.env.MT5_LIVE_ARMED || '').trim().toLowerCase() === 'true',
+        state: state || null,
+        note: 'READ FROM THE SHARED VOLUME — THE MT5 BRIDGE IS THE ONLY WRITER'
+      });
+    }).catch(() => sendJSON(res, 500, { available: false }));
+    return;
+  }
   if (pathname === '/api/market/quote') {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
@@ -541,7 +570,9 @@ server.listen(PORT, HOST, () => {
   const seen = slots.filter((slot) => slot.present).length;
   console.log('REYBOT SERVER · ' + HOST + ':' + PORT + ' · ' + ready + '/' + slots.length +
     ' KEY(S) · ' + seen + ' ENV NAME(S) DEFINED · ' + MODEL + ' · LIVE EXECUTION DISABLED');
-  runtime.start().then((status) => {
+  runtime.start().then(async (status) => {
+    const mt5State = await readMt5State();
+    telegram.mt5 = mt5State ? Object.assign({ available: true }, mt5State) : { available: false };
     if (status && status.locked) {
       console.error('REYBOT SERVER · PAPER RUNTIME LOCKED — ' + status.lock_reason);
       return null;

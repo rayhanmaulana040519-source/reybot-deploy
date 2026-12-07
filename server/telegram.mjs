@@ -74,6 +74,25 @@ export class TelegramWorker {
     return answer;
   }
 
+  /* the MT5 cent account, when the bridge has written its state */
+  mt5Text() {
+    const s = this.mt5 || null;
+    if (!s || !s.available) {
+      return 'MT5 HFM CENT · ' + (s && s.last_error ? 'NOT READY (' + s.last_error + ')' : 'BRIDGE OFF');
+    }
+    const rows = (s.positions || []).map((p) =>
+      '· ' + p.type + ' ' + p.volume + ' @ ' + Number(p.price_open).toFixed(2) +
+      ' · SL ' + Number(p.sl).toFixed(2) + ' · ' + Number(p.profit).toFixed(2) + ' USC');
+    return [
+      '<b>REYBOT · MT5 HFM CENT · ' + s.symbol + ' · LIVE</b>',
+      'EQUITY ' + Number(s.equity).toFixed(2) + ' USC (≈ Rp ' + Number(s.approx_idr).toLocaleString('id-ID') + ')',
+      'BALANCE ' + Number(s.balance).toFixed(2) + ' USC · MARGIN ' + Number(s.margin).toFixed(2) +
+        ' · FREE ' + Number(s.margin_free).toFixed(2),
+      'SPREAD ' + Number(s.spread_points).toFixed(0) + ' POINTS · LEVERAGE 1:' + Number(s.leverage),
+      rows.length ? 'POSITIONS\n' + rows.join('\n') : 'NO OPEN POSITION'
+    ].join('\n');
+  }
+
   statusText() {
     const s = this.runtime ? this.runtime.status() : null;
     if (!s) return 'REYBOT · RUNTIME NOT MOUNTED';
@@ -149,7 +168,7 @@ export class TelegramWorker {
       await this.send('REYBOT · RUNTIME NOT MOUNTED');
       return command;
     }
-    if (command === '/status') await this.send(this.statusText());
+    if (command === '/status') await this.send(this.statusText() + '\n\n' + this.mt5Text());
     else if (command === '/pnl') await this.send(this.pnlText());
     else if (command === '/model') await this.send(await this.modelText());
     else if (command === '/pause') {

@@ -35,5 +35,39 @@ services:
         max-size: "5m"
         max-file: "3"
 
+  # MetaTrader 5 bridge for the HFM cent account (XAUUSDc). It is behind the
+  # "mt5" profile so a plain `docker compose up -d` never starts it:
+  #
+  #   docker compose --profile mt5 up -d --build
+  #
+  # Fail-closed: no order leaves unless MT5_LIVE_ARMED is exactly "true" in .env
+  # and every guard in config/risk_policy_cent_xau.json passes.
+  mt5:
+    profiles: ["mt5"]
+    build:
+      context: .
+      dockerfile: src/execution/Dockerfile.mt5
+    image: reybot-mt5:production
+    container_name: reybot-mt5
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REYBOT_STATE_DIR: /app/state
+      MT5_POLICY_PATH: /app/config/risk_policy_cent_xau.json
+      MT5_SYMBOL: XAUUSDc
+      ACCOUNT_CURRENCY: USC
+      MT5_LIVE_ARMED: "false"
+      MT5_POLL_SECONDS: "10"
+    volumes:
+      - reybot-state:/app/state
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
 volumes:
   reybot-state:

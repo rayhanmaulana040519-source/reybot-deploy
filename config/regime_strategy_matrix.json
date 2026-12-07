@@ -38,8 +38,32 @@
     { "liquidity": "THIN_BOOK", "reason": "NOTIONAL BAND 5.10–6.00 EXCEEDS 10% DEPTH CAP" },
     { "stress": "FORCED_LIQUIDATION_CASCADE", "reason": "NO STRATEGY IS ELIGIBLE DURING A CASCADE" }
   ],
-  "structural_sniper": {
-    "strategy_id": "REYBOT-1H-SNIPER",
+  "gold_cent_scalp": {
+    "strategy_id": "REYBOT-MT5-XAU-SCALP",
+    "status": "DEPLOYED FOR SUPERVISED OBSERVATION — EDGE UNVERIFIED",
+    "venue": "MT5_HFM_CENT",
+    "symbol": "XAUUSDc",
+    "currency": "USC",
+    "reference_equity_usc": 615.0,
+    "timeframes": ["1m", "5m"],
+    "style": "MICRO_MOMENTUM_SCALP",
+    "fixed_lots": 0.01,
+    "max_open_positions": 1,
+    "guards": {
+      "max_spread_points": 40,
+      "hard_stop_points": [150, 200],
+      "breakeven_at_points": 80,
+      "trailing_distance_points": 80,
+      "daily_loss_cap_usc": 180.0,
+      "hold_limit_seconds": 900
+    },
+    "policy_document": "config/risk_policy_cent_xau.json",
+    "evidence": {
+      "at": "2026-12-07",
+      "note": "NO DEMO OR LIVE TRACK RECORD. The 180 USC daily cap is 29.3% of the 615 USC balance, and a 200-point stop on 0.01 lot is 2.00 USC; both are stated so the risk is visible, not hidden."
+    }
+  },
+  "structural_sniper": {    "strategy_id": "REYBOT-1H-SNIPER",
     "status": "ACTIVE PRIMARY — PROMOTED BY THE SMALL-BUT-STRONG RULE",
     "timeframe": "1h",
     "trend_gate": "LONG only when 4H EMA50 > EMA200 and 1H makes higher lows; SHORT only when 4H EMA50 < EMA200 and 1H makes lower highs; abstain in macro chop",

@@ -1,0 +1,48 @@
+{
+  "policy_id": "reybot-cent-xau-hfm-v1",
+  "mode": "LIVE",
+  "venue": "MT5_HFM_CENT",
+  "symbol": "XAUUSDc",
+  "account_currency": "USC",
+  "note": "Cent account. Every figure below is in USC (US cent) unless it says points or lots. A live order leaves the adapter only when MT5_LIVE_ARMED is true AND this document validates; the spread, stop, breakeven and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
+  "account": {
+    "reference_equity_usc": "615.0",
+    "approx_idr_reference": "100000",
+    "max_open_positions": 1,
+    "allow_layering": false
+  },
+  "position": {
+    "fixed_lots": "0.01",
+    "max_lots": "0.01",
+    "magic": 615100,
+    "deviation_points": 20
+  },
+  "strategy": {
+    "timeframes": ["1m", "5m"],
+    "style": "MICRO_MOMENTUM_SCALP",
+    "hold_limit_seconds": 900,
+    "entry": "BREAKOUT_OR_PULLBACK_RESUME",
+    "min_atr_points": 25,
+    "require_spread_ok": true
+  },
+  "guards": {
+    "max_spread_points": 40,
+    "hard_stop_points": { "min": 150, "max": 200 },
+    "breakeven_at_points": 80,
+    "breakeven_offset_points": 5,
+    "trailing_start_points": 100,
+    "trailing_distance_points": 80,
+    "daily_loss_cap_usc": "180.0",
+    "max_trades_per_day": 12,
+    "cooldown_after_loss_seconds": 600,
+    "fail_closed_on_stale_tick_seconds": 15
+  },
+  "fees": {
+    "note": "HFM cent spread is the cost model; no commission is assumed here.",
+    "assumed_spread_points": 25
+  },
+  "promotion": {
+    "status": "UNVERIFIED_EDGE",
+    "evidence": "NO DEMO OR LIVE TRACK RECORD EXISTS FOR THIS SYMBOL. The XAUUSDc scalper is deployed for supervised observation only; its profitability is not established and is not claimed."
+  }
+}
