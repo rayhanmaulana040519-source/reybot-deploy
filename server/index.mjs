@@ -74,7 +74,14 @@ const TYPES = {
 };
 
 function send(res, status, body, type, extra) {
-  const headers = Object.assign({ 'content-type': type, 'cache-control': 'no-store' }, extra || {});
+  const headers = Object.assign({
+    'content-type': type,
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    'permissions-policy': 'geolocation=(), microphone=(), camera=()'
+  }, extra || {});
   res.writeHead(status, headers);
   res.end(body);
 }
@@ -312,9 +319,41 @@ runtime.onEvent = (kind, payload) => {
   }
 };
 
+/* the model proxy spends a free-tier quota and can never be reached from the
+   public tunnel: only the container itself (its own health read) may call it */
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+function isLoopback(req) {
+  const address = String((req.socket && req.socket.remoteAddress) || '');
+  return LOOPBACK.has(address);
+}
+
+/* one read budget per address, so the public tunnel cannot be used to hammer the
+   exchange read APIs */
+const RATE_WINDOW_MS = 60000;
+const RATE_MAX = 120;
+const RATE = new Map();
+function rateLimited(req) {
+  const key = String((req.socket && req.socket.remoteAddress) || 'unknown');
+  const now = clock.nowMs();
+  const row = RATE.get(key) || { start: now, count: 0 };
+  if (now - row.start >= RATE_WINDOW_MS) { row.start = now; row.count = 0; }
+  row.count += 1;
+  RATE.set(key, row);
+  if (RATE.size > 5000) RATE.clear();
+  return row.count > RATE_MAX;
+}
+
 const server = createServer((req, res) => {
   const raw = String(req.url || '/');
   const pathname = raw.split('?')[0];
+  if (pathname.indexOf('/api/gemini/') === 0 && !isLoopback(req)) {
+    sendJSON(res, 403, { error: 'LOOPBACK_ONLY' });
+    return;
+  }
+  if (pathname.indexOf('/api/market/') === 0 && rateLimited(req)) {
+    sendJSON(res, 429, { error: 'RATE_LIMITED' }, { 'retry-after': '60' });
+    return;
+  }
   if (pathname === '/healthz' || pathname === '/api/healthz') {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
