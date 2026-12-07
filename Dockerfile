@@ -17,6 +17,7 @@ ENV NODE_ENV=production \
     GEMINI_MODEL_LITE=gemini-3.5-flash-lite \
     REYBOT_MODEL_ROUTER_CONFIG=config/model_router_gemini_free.json \
     REYBOT_STATE_DIR=/app/state \
+    REYBOT_RUNTIME=READ_ONLY \
     REYBOT_POLICY_PATH=/app/config/risk_policy_micro.json
 RUN chown -R node:node /app
 USER node

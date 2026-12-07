@@ -9,6 +9,7 @@ services:
     environment:
       PORT: "8080"
       REYBOT_STATE_DIR: /app/state
+      REYBOT_RUNTIME: ACTIVE
       REYBOT_POLICY_PATH: /app/config/risk_policy_micro.json
       EXECUTION_MODE: TESTNET
       LIVE_TRADING_ARMED: "false"

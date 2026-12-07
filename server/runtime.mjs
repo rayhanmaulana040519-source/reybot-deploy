@@ -872,8 +872,16 @@ export class PaperRuntime {
   }
 
   async start() {
+    /* only the execution host runs the paper book; every other host is a
+       read-only view, so two hosts never trade two books at once */
+    this.readOnly = String(process.env.REYBOT_RUNTIME || 'ACTIVE').trim().toUpperCase() !== 'ACTIVE';
     await this.loadPolicy();
     if (!this.locked) await this.restore();
+    if (this.readOnly) {
+      this.running = false;
+      this.log('wa', 'READ-ONLY VIEW — THE PAPER RUNTIME RUNS ON THE EXECUTION HOST ONLY');
+      return this.status();
+    }
     this.startedAt = this.clock.nowMs();
     this.running = true;
     this.log('ok', 'PAPER RUNTIME STARTED · ' + this.policy.policy_id + ' · ' + this.execution.mode +
@@ -911,6 +919,7 @@ export class PaperRuntime {
       halt_reason: this.halt,
       paused: this.tradingPaused,
       running: this.running,
+      read_only: !!this.readOnly,
       started_at: this.startedAt,
       updated_at: this.clock.nowMs(),
       uptime_ms: this.startedAt ? this.clock.nowMs() - this.startedAt : 0,

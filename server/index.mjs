@@ -362,12 +362,13 @@ const server = createServer((req, res) => {
     const status = runtime.status();
     const gemini = statusPayload();
     const mode = resolveMode(process.env);
-    const healthy = !status.locked && !status.halted && status.running;
+    const healthy = !status.locked && !status.halted && (status.running || status.read_only);
     sendJSON(res, healthy ? 200 : 503, {
       status: healthy ? 'ok' : 'degraded',
       service: 'reybot',
       mode: mode.mode,
       trading_mode: 'PAPER_ONLY',
+      runtime: status.read_only ? 'READ_ONLY' : (status.running ? 'ACTIVE' : 'IDLE'),
       live: false,
       live_armed: false,
       policy_id: status.policy_id,
@@ -396,6 +397,7 @@ const server = createServer((req, res) => {
     sendJSON(res, 200, {
       mode: status.mode,
       trading_mode: 'PAPER_ONLY',
+      runtime: status.read_only ? 'READ_ONLY' : (status.running ? 'ACTIVE' : 'IDLE'),
       live: false,
       live_armed: false,
       policy_id: status.policy_id,
