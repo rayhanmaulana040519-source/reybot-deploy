@@ -22,7 +22,7 @@ ENV REYBOT_STATE_DIR=/app/state
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       ca-certificates wget xvfb xauth cabextract procps \
+       ca-certificates wget unzip xvfb xauth cabextract procps \
        wine wine64 wine32:i386 libwine:i386 \
        libfreetype6 libgl1 libglib2.0-0 libgnutls30 \
     && rm -rf /var/lib/apt/lists/*
@@ -32,21 +32,21 @@ WORKDIR /app
 # one 64-bit prefix, created once so the later layers reuse it
 RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 2; wineboot --init; wineserver -w
 
-# Windows Python 3.11 — the interpreter the MetaTrader5 wheel targets
-RUN wget -q -O /tmp/python.exe https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe \
-    && wine /tmp/python.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 Include_launcher=0 TargetDir=C:/Python311 \
-    && wineserver -w \
-    && rm -f /tmp/python.exe \
+# Windows Python 3.11 from the embeddable archive: it needs no installer, which
+# is what the /quiet installer failed on under Wine (exit 183).
+RUN wget -q -O /tmp/python.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
+    && mkdir -p /wine/drive_c/Python311 \
+    && cd /wine/drive_c/Python311 && unzip -oq /tmp/python.zip \
+    && rm -f /tmp/python.zip \
+    && sed -i 's/^#import site/import site/' /wine/drive_c/Python311/python311._pth \
     && wine C:/Python311/python.exe -V
 
-# the MT5 terminal, installed silently into the same prefix
-RUN wget -q -O /tmp/mt5setup.exe https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe \
-    && wine /tmp/mt5setup.exe /auto \
-    && wineserver -w \
-    && rm -f /tmp/mt5setup.exe
-
-# the official package, installed by the Windows interpreter
-RUN wine C:/Python311/python.exe -m pip install --no-cache-dir --disable-pip-version-check MetaTrader5==5.0.45 \
+# pip into that interpreter, then the official package (Windows wheel)
+RUN wget -q -O /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
+    && wine C:/Python311/python.exe /tmp/get-pip.py --no-warn-script-location \
+    && rm -f /tmp/get-pip.py \
+    && wine C:/Python311/python.exe -m pip install --no-cache-dir \
+       --disable-pip-version-check MetaTrader5==5.0.45 \
     && wineserver -w
 
 COPY config/ /app/config/
