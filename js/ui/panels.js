@@ -1555,6 +1555,7 @@ export function mountUI(ctx) {
           (serverBook.positions_open || 0) !== (next.positions_open || 0);
         serverBook = next;
         if (engines) engines.serverBook = serverBook;
+        renderBalance();
         if (changed) {
           renderStatus();
           if (state.bottomTab === 'positions' || state.bottomTab === 'portfolio') renderBottom();
@@ -1566,6 +1567,34 @@ export function mountUI(ctx) {
   const bookTimer = setInterval(pollServerBook, 10000);
   pollServerHealth();
   pollServerBook();
+
+  /* the large balance readout in the top bar, from the execution host's book */
+  function renderBalance() {
+    const value = $('#balanceValue');
+    const sub = $('#balanceSub');
+    const box = $('#balancePanel');
+    if (!value || !sub || !box) return;
+    const book = serverBook;
+    if (!book) {
+      value.textContent = '—';
+      value.className = 'balance__v';
+      sub.textContent = 'WAITING FOR SERVER BOOK';
+      box.classList.remove('is-up', 'is-dn');
+      return;
+    }
+    const equity = Number(book.equity);
+    const start = Number(book.day_start) || equity;
+    const diff = equity - start;
+    const pct = start > 0 ? (diff / start) * 100 : 0;
+    value.textContent = fmt.usd(equity);
+    value.className = 'balance__v ' + (diff > 0 ? 'up' : diff < 0 ? 'dn' : '');
+    box.classList.toggle('is-up', diff > 0);
+    box.classList.toggle('is-dn', diff < 0);
+    sub.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(4) + ' USDT (' +
+      (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%) · ' + book.trades + 'T · ' +
+      (book.positions_open || 0) + 'P · ' + String(book.runtime || '—') +
+      ' · ' + (Number(book.winrate) || 0).toFixed(0) + '% WIN';
+  }
 
   function renderStatus() {
     const health = feed.health();
