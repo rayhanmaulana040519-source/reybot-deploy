@@ -117,7 +117,11 @@ function statusPayload() {
   };
 }
 
-const MARKET_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+const MARKET_SYMBOLS = [
+  'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT',
+  'AVAXUSDT', 'LINKUSDT', 'TONUSDT', 'SUIUSDT', 'ARBUSDT', 'OPUSDT', 'NEARUSDT'
+];
+const TRADING_SYMBOLS = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
 
 async function marketJSON(url) {
   const parsed = new URL(url);
@@ -158,8 +162,7 @@ async function marketKlines(query) {
   const symbol = String(query.searchParams.get('symbol') || '');
   const interval = String(query.searchParams.get('interval') || '');
   const limit = Math.max(1, Math.min(1000, Number(query.searchParams.get('limit')) || 300));
-  if (MARKET_SYMBOLS.indexOf(symbol) < 0) throw new Error('SYMBOL_NOT_ALLOWED');
-  if (!MARKET_INTERVALS.has(interval)) throw new Error('INTERVAL_NOT_ALLOWED');
+  if (MARKET_SYMBOLS.indexOf(symbol) < 0) throw new Error('SYMBOL_NOT_ALLOWED');  if (!MARKET_INTERVALS.has(interval)) throw new Error('INTERVAL_NOT_ALLOWED');
   const url = 'https://api.binance.com/api/v3/klines?symbol=' + encodeURIComponent(symbol) +
     '&interval=' + encodeURIComponent(interval) + '&limit=' + limit;
   const rows = await marketJSON(url);
@@ -450,6 +453,42 @@ const server = createServer((req, res) => {
     readJSON(req).then((body) => spotTestnetOrder(body, process.env, fetch, clock.nowMs()))
       .then((out) => sendJSON(res, out.ok ? 200 : 400, out))
       .catch(() => sendJSON(res, 400, { ok: false, reason: 'INVALID_REQUEST' }));
+    return;
+  }
+  if (pathname === '/api/runtime/state') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const s = runtime.status();
+    sendJSON(res, 200, {
+      service: 'reybot',
+      as_of: new Date(clock.nowMs()).toISOString(),
+      runtime: s.read_only ? 'READ_ONLY' : (s.running ? 'ACTIVE' : 'IDLE'),
+      mode: s.mode,
+      policy_id: s.policy_id,
+      equity: s.equity,
+      day_start: s.day_start,
+      peak: s.peak,
+      trades: s.trades,
+      wins: s.wins,
+      winrate: s.trades > 0 ? (s.wins / s.trades) * 100 : 0,
+      positions_open: s.positions_open,
+      positions: runtime.positions.filter((p) => p.status === 'OPEN').map((p) => ({
+        symbol: p.symbol, side: p.side, qty: p.qty, entry: p.entry,
+        stop: p.stop, target: p.target, notional: p.notional, opened_at: p.openedAt,
+        phase: p.phase
+      })),
+      last_trades: runtime.trades.slice(-10).map((t) => ({
+        symbol: t.symbol, side: t.side, pnl: t.pnl, reason: t.reason, closed_at: t.closedAt
+      })),
+      last_decision: s.last_decision || null,
+      roles: s.roles.map((r) => ({ id: r.id, status: r.status, runs: r.runs })),
+      active_roles: s.active_roles,
+      total_roles: s.total_roles,
+      weights: s.weights,
+      note: 'THE EXECUTION HOST TRADES; EVERY OTHER HOST ONLY SHOWS THIS BOOK'
+    });
     return;
   }
   if (pathname === '/api/market/quote') {

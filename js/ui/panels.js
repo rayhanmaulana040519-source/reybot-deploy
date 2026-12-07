@@ -1286,6 +1286,44 @@ export function mountUI(ctx) {
       { label: 'MARK', num: true }, { label: 'uP&L', num: true }, { label: 'uP&L%', num: true },
       { label: 'STOP', num: true }, { label: 'TARGET', num: true }, { label: 'AGENT' }, { label: 'AGE' }, { label: '' }
     ], rows, broker.positions.length ? '' : 'NO OPEN POSITIONS — EXECUTION ENVIRONMENT IS PAPER'));
+    renderServerPositions();
+  }
+
+  /* the execution host's own book, read from /api/runtime/state; this page can
+     never trade it, so the rows carry no close button */
+  function renderServerPositions() {
+    const book = engines && engines.serverBook ? engines.serverBook : null;
+    if (!book) return;
+    el.bottomBody.append(h('div', { class: 'section-label' },
+      'EXECUTION HOST BOOK · ' + String(book.runtime || '—') + ' · ' +
+      fmt.usd(Number(book.equity)) + ' USDT · ' + book.trades + ' TRADE(S) · ' +
+      (Number(book.winrate) || 0).toFixed(1) + '% WIN · ' +
+      (book.positions_open || 0) + ' OPEN'));
+    const rows = (book.positions || []).map((p) => {
+      const q = feed.quote(p.symbol);
+      const fresh = !!(q && isNum(q.price) && q.price > 0 && !q.stale);
+      const dir = p.side === 'long' ? 1 : -1;
+      const mark = fresh ? q.price : Number(p.entry);
+      const u = (mark - Number(p.entry)) * Number(p.qty) * dir;
+      const cls = u >= 0 ? 'up' : 'dn';
+      return h('tr', {},
+        h('td', { class: 'sym', text: disp(p.symbol) }),
+        h('td', { class: p.side === 'long' ? 'up' : 'dn', text: String(p.side).toUpperCase() }),
+        h('td', { class: 'num', text: fmt.group(Number(p.qty), 6) }),
+        h('td', { class: 'num', text: fmt.price(Number(p.entry)) }),
+        h('td', { class: 'num' + (fresh ? '' : ' dim'), text: fmt.price(mark) }),
+        h('td', { class: 'num ' + cls, text: (u >= 0 ? '+' : '') + u.toFixed(4) }),
+        h('td', { class: 'num dim', text: fmt.price(Number(p.stop)) }),
+        h('td', { class: 'num dim', text: fmt.price(Number(p.target)) }),
+        h('td', { class: 'dim', text: String(p.phase || '—') }),
+        h('td', { class: 'dim', text: fmt.dur(nowMs() - Number(p.opened_at)) })
+      );
+    });
+    el.bottomBody.append(table([
+      { label: 'SYMBOL' }, { label: 'SIDE' }, { label: 'QTY', num: true }, { label: 'ENTRY', num: true },
+      { label: 'MARK', num: true }, { label: 'uP&L', num: true },
+      { label: 'STOP', num: true }, { label: 'TARGET', num: true }, { label: 'PHASE' }, { label: 'AGE' }
+    ], rows, (book.positions || []).length ? '' : 'NO OPEN POSITION ON THE EXECUTION HOST — IT IS EVALUATING EVERY CANDLE'));
   }
 
   function renderOrders() {
@@ -1493,6 +1531,7 @@ export function mountUI(ctx) {
   /* the server's own Telegram poller and Gemini slots, read from this origin;
      a host that does not run the server simply leaves the two chips at — */
   let serverStatus = null;
+  let serverBook = null;
   const pollServerHealth = () => {
     fetch(new URL('../../api/healthz', import.meta.url), { cache: 'no-store' })
       .then((r) => r.json().catch(() => null))
@@ -1504,8 +1543,29 @@ export function mountUI(ctx) {
       })
       .catch(() => { serverStatus = null; });
   };
-  const serverTimer = setInterval(pollServerHealth, 30000);
+  /* the execution host's own paper book, so this page shows the real balance
+     instead of a second, local book of its own */
+  const pollServerBook = () => {
+    fetch(new URL('../../api/runtime/state', import.meta.url), { cache: 'no-store' })
+      .then((r) => r.json().catch(() => null))
+      .then((j) => {
+        const next = j && typeof j === 'object' && j.policy_id ? j : null;
+        const changed = !serverBook || !next ||
+          serverBook.equity !== next.equity || serverBook.trades !== next.trades ||
+          (serverBook.positions_open || 0) !== (next.positions_open || 0);
+        serverBook = next;
+        if (engines) engines.serverBook = serverBook;
+        if (changed) {
+          renderStatus();
+          if (state.bottomTab === 'positions' || state.bottomTab === 'portfolio') renderBottom();
+        }
+      })
+      .catch(() => { serverBook = null; });
+  };
+  const serverTimer = setInterval(() => { pollServerHealth(); pollServerBook(); }, 30000);
+  const bookTimer = setInterval(pollServerBook, 10000);
   pollServerHealth();
+  pollServerBook();
 
   function renderStatus() {
     const health = feed.health();
@@ -1566,6 +1626,17 @@ export function mountUI(ctx) {
           ? lastErr.source + ': ' + lastErr.message + ' · last seen ' + fmt.clock(lastErr.ts)
           : 'no source errors recorded'
       }, dot(health.errors === 0), 'ERR ' + health.errors),
+      h('span', {
+        class: 'sb',
+        title: serverBook
+          ? 'execution host book · ' + serverBook.runtime + ' · ' + serverBook.policy_id +
+            ' · day start ' + Number(serverBook.day_start).toFixed(2) + ' USDT'
+          : 'no /api/runtime/state on this host'
+      }, dot(!!serverBook && serverBook.runtime === 'ACTIVE'),
+        'SRV ' + (serverBook
+          ? fmt.usd(Number(serverBook.equity)) + ' · ' + serverBook.trades + 'T · ' +
+            (serverBook.positions_open || 0) + 'P'
+          : '—')),
       h('span', {
         class: 'sb',
         title: serverStatus
