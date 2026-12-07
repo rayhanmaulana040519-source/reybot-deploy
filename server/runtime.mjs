@@ -193,6 +193,7 @@ export class PaperRuntime {
     this.lastLossAt = 0;
     this.lastFeatures = {};
     this.lastAnalystBias = {};
+    this.lastDecision = null;
     this.marketVia = '';
     this.marketNotes = [];
     this.model = { calls: 0, blockers: 0, cooldowns: {}, lastReason: '' };
@@ -735,7 +736,21 @@ export class PaperRuntime {
         if (open) this.managePosition(open, feature);
         else if (!veto.veto && consensus.bias !== 'flat') {
           const order = this.openPosition(symbol, feature, consensus);
+          this.lastDecision = {
+            symbol, bias: consensus.bias, edgeBps: consensus.edgeBps,
+            spreadBps: consensus.spreadBps, strictChop: consensus.strictChop,
+            cascade: consensus.cascade, veto: veto.reason, vetoed: veto.veto,
+            order: order.ok ? 'OPENED ' + order.order.order_id : order.reason,
+            at: this.clock.nowMs()
+          };
           if (order.ok) this.finding('PAPER_EXECUTION_WORKER', symbol, feature);
+        } else {
+          this.lastDecision = {
+            symbol, bias: consensus.bias, edgeBps: consensus.edgeBps,
+            spreadBps: consensus.spreadBps, strictChop: consensus.strictChop,
+            cascade: consensus.cascade, veto: veto.reason, vetoed: veto.veto,
+            order: 'NO CANDIDATE', at: this.clock.nowMs()
+          };
         }
       } else {
         this.finding('PAPER_EXECUTION_WORKER', symbol, feature);
@@ -856,6 +871,7 @@ export class PaperRuntime {
         keys: MODEL_ENVS.filter((k) => envText(k)).length,
         name: envText('GEMINI_MODEL_LITE') || 'gemini-3.5-flash-lite'
       }),
+      last_decision: this.lastDecision || null,
       last_error: this.lastError
     };
   }

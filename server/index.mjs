@@ -248,7 +248,9 @@ runtime.onEvent = (kind, payload) => {
   }
   if (kind === 'degraded') {
     const errors = (payload && payload.errors) || [];
-    telegram.send(head + '\n' + (errors.slice(0, 3).join('\n') || 'NO MARKET DATA'));
+    const notes = (payload && payload.notes) || [];
+    telegram.send(head + '\n' + (errors.slice(0, 3).join('\n') || 'NO MARKET DATA') +
+      (notes.length ? '\nNO FALLBACK VENUE — ' + notes.slice(0, 2).join(' · ') : ''));
   }
 };
 
@@ -306,9 +308,12 @@ const server = createServer((req, res) => {
       active_roles: status.active_roles,
       total_roles: status.total_roles,
       weights: status.weights,
+      data_via: status.data_via,
+      data_notes: status.data_notes,
       equity: status.equity,
       trades: status.trades,
       wins: status.wins,
+      last_decision: status.last_decision,
       gemini: {
         label: gemini.keys_present ? 'GEMINI_LITE_READY' : 'GEMINI_KEYS_EMPTY',
         keys_present: gemini.keys_present,
