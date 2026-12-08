@@ -201,8 +201,7 @@ def stats(results, start=0, end=None):
 def main():
     point, bars = load()
     m1, m5_buckets = build_series(bars)
-    half = len(m1) // 2
-    print(f"{len(m1)} M1 bars, in-sample half ends at bar {half}", flush=True)
+    print(f"{len(m1)} M1 bars", flush=True)
     rows = []
     combo_ids = 0
     for tp, sl, be, body, bounce, slope in itertools.product(TPS, SLS, BES, BODIES, BOUNCES, SLOPES):
@@ -219,7 +218,9 @@ def main():
         t0 = time.time()
         results = replay(m1, m5_buckets, point, cfg)
         total = stats(results)
-        oos = stats(results, start=half)
+        # out-of-sample = the second half of the TRADES, in time order: the
+        # later closes are replayed on data the parameter choice never saw
+        oos = stats(results, start=len(results) // 2)
         row = {
             "tp": tp, "sl": sl, "breakeven": be, "min_body": body,
             "bounce_rsi": f"{bounce[0]}/{bounce[1]}",
