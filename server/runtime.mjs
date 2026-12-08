@@ -494,11 +494,17 @@ export class PaperRuntime {
     };
   }
 
-  async askModel(prompt) {
+  async askModel(prompt, opts = {}) {
     const envs = MODEL_ENVS;
     const model = envText('GEMINI_MODEL_LITE') || 'gemini-3.5-flash-lite';
     const ctl = new AbortController();
     const timer = setTimeout(() => { try { ctl.abort(); } catch (e) { /* ignore */ } }, 12000);
+    const body = { contents: [{ role: 'user', parts: [{ text: String(prompt) }] }] };
+    if (opts.maxOutputTokens || opts.temperature !== undefined) {
+      body.generationConfig = {};
+      if (opts.maxOutputTokens) body.generationConfig.maxOutputTokens = opts.maxOutputTokens;
+      if (opts.temperature !== undefined) body.generationConfig.temperature = opts.temperature;
+    }
     try {
       for (const env of envs) {
         const key = envText(env);
@@ -510,7 +516,7 @@ export class PaperRuntime {
           res = await this.fetchImpl('https://' + MODEL_HOST + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: String(prompt) }] }] }),
+            body: JSON.stringify(body),
             signal: ctl.signal
           });
         } catch (e) {

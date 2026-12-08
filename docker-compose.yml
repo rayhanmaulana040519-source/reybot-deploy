@@ -21,7 +21,9 @@ services:
       - "127.0.0.1:3000:8080"
     volumes:
       - reybot-state:/app/state
-      - ./state/mt5-share:/app/state/mt5-share:ro
+      # read-write: the AI candle brain writes brain-reply.json back into the
+      # share the adapter dropped brain-request.json into
+      - ./state/mt5-share:/app/state/mt5-share
     read_only: true
     tmpfs:
       - /tmp:size=16m

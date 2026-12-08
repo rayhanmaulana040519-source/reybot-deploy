@@ -21,6 +21,7 @@ import { clock } from './clock.mjs';
 import { resolveMode, redact, spotMode, spotTestnetOrder, spotTestnetAccount } from './exchange.mjs';
 import { PaperRuntime } from './runtime.mjs';
 import { TelegramWorker } from './telegram.mjs';
+import { startBrain } from './brain.mjs';
 
 const ROOT = resolve(process.cwd(), 'dist');
 const PORT = Number(process.env.PORT) || 8080;
@@ -560,6 +561,7 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log('REYBOT SERVER · ' + signal + ' · FLUSHING STATE');
+  if (brain) brain.stop();
   telegram.stop();
   try { await runtime.stop(); }
   catch (e) { console.error('REYBOT SERVER · FLUSH FAILED — ' + redact(String((e && e.message) || e))); }
@@ -594,6 +596,10 @@ server.listen(PORT, HOST, () => {
       console.error('REYBOT SERVER · PAPER RUNTIME LOCKED — ' + status.lock_reason);
       return null;
     }
+    /* the AI candle brain: one Gemini/Groq read per closed M1 candle the
+       adapter drops into the share; the paper runtime's router answers it */
+    brain = startBrain(runtime, MT5_STATE, (line) =>
+      console.log('REYBOT BRAIN · ' + redact(String(line))));
     return telegram.start();
   }).catch((e) => {
     console.error('REYBOT SERVER · STARTUP FAILED — ' + redact(String((e && e.message) || e)));

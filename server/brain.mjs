@@ -1,0 +1,136 @@
+// REYBOT — the AI candle brain for the MT5 micro-scalper.
+//
+// The adapter runs inside the Windows guest and can hold no secret, so the
+// model call happens here, on the host that already holds the four Gemini
+// free-tier slots. The channel is the shared folder the two sides already
+// exchange their state through: the adapter drops one brain-request.json per
+// closed M1 candle, this watcher answers with brain-reply.json. The slots
+// rotate first (the same router the paper runtime uses), then the Groq
+// fallback when GROQ_API_KEY is set; when every provider fails the reply says
+// so, which sends the adapter back to its own deterministic rules — the bot
+// never stalls waiting for a model. No key value ever reaches the share, a
+// log line or the page.
+
+import { readFile, writeFile, rename } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+
+const ACTIONS = new Set(['BUY', 'SELL', 'ADD_PYRAMID', 'CLOSE_ALL', 'HOLD']);
+
+function rowsText(rows) {
+  return (rows || []).map((r) =>
+    r.o + '/' + r.h + '/' + r.l + '/' + r.c + ' b' + r.body + ' w' + r.wick_up + '+' + r.wick_dn
+  ).join(' ');
+}
+
+function snapshotPrompt(snap) {
+  const i = snap.indicators || {};
+  const recent = (snap.recent_trades || []);
+  const recentText = recent.length
+    ? recent.map((t) => (t.side || '?') + ' ' + (t.profit_usc || 0) + ' USC').join(', ')
+    : 'none';
+  return [
+    'You are the execution brain of a live micro-scalping bot on XAUUSDc (HFM cent). Book rules: 0.01 lot per position, at most 3 positions, take profit 100 points, hard stop 170 points, breakeven at +60 points.',
+    'Decide what to do for the M1 candle that just opened. Reply with ONLY compact JSON, no markdown:',
+    '{"action":"BUY"|"SELL"|"ADD_PYRAMID"|"CLOSE_ALL"|"HOLD","confidence":0-100,"reason":"short price-action reason"}',
+    'BUY and SELL are equal citizens: weigh both directions every time from micro support/resistance on M1 and momentum exhaustion — never just from the colour of the recent candles. If the recent trades were all one-sided and price stops making new extremes (a higher low after a run of sells, a lower high after a run of buys), look for the bounce in the opposite direction first.',
+    'BUY/SELL opens a first 0.01-lot position (worth sending only at confidence >= 65). ADD_PYRAMID adds one 0.01 lot to an open book of the same side (max 3, 25 points apart, confidence >= 65). CLOSE_ALL exits the whole book early when a sharp reversal is forming (confidence >= 65). HOLD waits.',
+    'Snapshot ' + String(snap.as_of || '') + ' · equity ' + snap.equity_usc + ' USC · day pnl ' + snap.day_pnl_usc + ' USC · spread ' + snap.spread_points + ' pts',
+    'positions: ' + ((snap.positions || []).length ? JSON.stringify(snap.positions) : 'none'),
+    'recent closed trades (side profit): ' + recentText,
+    'm1_ema9 ' + i.m1_ema9 + ' · m1_ema21 ' + i.m1_ema21 + ' · m5_ema9 ' + i.m5_ema9 +
+      ' · m5_ema21 ' + i.m5_ema21 + ' · m1_rsi7 ' + i.m1_rsi7,
+    'last 15 M1 candles o/h/l/c body wickUp+wickDn: ' + rowsText(snap.m1_last_15),
+    'last 8 M5 candles: ' + rowsText(snap.m5_last_8)
+  ].join('\n');
+}
+
+async function groq(prompt, envText, fetchImpl) {
+  const key = envText('GROQ_API_KEY');
+  if (!key) return { ok: false, reason: 'GROQ_KEY_EMPTY', model: 'llama-3.1-8b-instant' };
+  const model = envText('GROQ_MODEL') || 'llama-3.1-8b-instant';
+  let res = null;
+  try {
+    res = await fetchImpl('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model: model,
+        temperature: 0.1,
+        max_tokens: 150,
+        messages: [{ role: 'user', content: prompt }]
+      })
+    });
+  } catch (e) {
+    return { ok: false, reason: 'GROQ_TRANSPORT', model: model };
+  }
+  if (!res.ok) return { ok: false, reason: 'GROQ_HTTP_' + Number(res.status), model: model };
+  const body = await res.json().catch(() => null);
+  const text = body && body.choices && body.choices[0] && body.choices[0].message
+    ? String(body.choices[0].message.content || '') : '';
+  return { ok: Boolean(text), text: text, model: model, reason: text ? 'OK' : 'GROQ_EMPTY' };
+}
+
+export function startBrain(runtime, statePath, log) {
+  const dir = dirname(statePath);
+  const requestPath = join(dir, 'brain-request.json');
+  const replyPath = join(dir, 'brain-reply.json');
+  const envText = (name) => String(process.env[name] || '').trim();
+  let lastId = null;
+  let busy = false;
+
+  async function writeReply(reply) {
+    const tmp = replyPath + '.tmp';
+    await writeFile(tmp, JSON.stringify(reply));
+    try { await rename(tmp, replyPath); }
+    catch (e) { await writeFile(replyPath, JSON.stringify(reply)); }
+  }
+
+  async function tick() {
+    if (busy) return;
+    busy = true;
+    try {
+      const raw = await readFile(requestPath, 'utf8').catch(() => null);
+      if (!raw) return;
+      const req = JSON.parse(raw);
+      const id = req && req.id;
+      if (!id || id === lastId) return;
+      lastId = id;
+      const prompt = snapshotPrompt((req && req.snapshot) || {});
+      let answer = await runtime.askModel(prompt, { maxOutputTokens: 150, temperature: 0.1 });
+      let provider = 'gemini';
+      if (!answer.ok) {
+        const g = await groq(prompt, envText, runtime.fetchImpl || fetch);
+        if (g.ok) { answer = g; provider = 'groq'; }
+        else {
+          await writeReply({ id: id, ok: false, model_used: 'deterministic_fallback',
+            reason: String(answer.reason || '') + '/' + String(g.reason || '') });
+          log('candle ' + id + ' — no provider (' + answer.reason + ' / ' + g.reason +
+            ') · the adapter runs its own rules');
+          return;
+        }
+      }
+      const text = String(answer.text || '').replace(/^[^{]*/, '').replace(/[^}]*$/, '');
+      const parsed = JSON.parse(text);
+      const action = String(parsed.action || 'HOLD').toUpperCase();
+      const reply = {
+        id: id,
+        ok: ACTIONS.has(action),
+        model_used: provider + ':' + (answer.model || ''),
+        action: ACTIONS.has(action) ? action : 'HOLD',
+        confidence: Math.max(0, Math.min(100, Number(parsed.confidence) || 0)),
+        reason: String(parsed.reason || '').slice(0, 160)
+      };
+      await writeReply(reply);
+      log('candle ' + id + ' — ' + reply.model_used + ' · ' + reply.action +
+        ' · conf ' + reply.confidence + ' · ' + reply.reason);
+    } catch (e) {
+      log('error — ' + String((e && e.message) || e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  const timer = setInterval(tick, 1000);
+  log('watching ' + requestPath);
+  return { stop() { clearInterval(timer); } };
+}

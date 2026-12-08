@@ -31,7 +31,7 @@ for _strategy_dir in (Path(__file__).resolve().parent,
     if (_strategy_dir / "candle_prediction.py").exists():
         sys.path.insert(0, str(_strategy_dir))
         break
-from candle_prediction import can_pyramid, opposite_engulfing, predict  # noqa: E402
+from candle_prediction import can_pyramid, ema, opposite_engulfing, predict, rsi as rsi_of  # noqa: E402
 
 try:  # the official package exists inside the Wine container
     import MetaTrader5 as mt5  # type: ignore
@@ -67,6 +67,14 @@ STATE_DIR = Path(os.environ.get("REYBOT_STATE_DIR", "state"))
 STATE_PATH = STATE_DIR / "mt5-state.json"
 SYMBOL = os.environ.get("MT5_SYMBOL", "XAUUSDc")
 MAGIC = int(os.environ.get("MT5_MAGIC", "615100"))
+
+# The AI candle brain: this adapter holds no secret, so the model call happens
+# on the Linux host that already keeps the Gemini slots and the Groq fallback.
+# One request file per closed M1 candle goes onto the share, one reply comes
+# back; while no reply names this candle, the deterministic rules decide.
+BRAIN_REQUEST = STATE_DIR / "brain-request.json"
+BRAIN_REPLY = STATE_DIR / "brain-reply.json"
+BRAIN_WAIT_SECONDS = float(os.environ.get("MT5_BRAIN_WAIT_SECONDS", "8") or 8)
 
 
 def env_value(name: str, default: str = "") -> str:
@@ -501,7 +509,8 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
             break
     if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
         log("ok", f"closed {position.ticket} — {reason}")
-        send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {reason} · {float(position.profit):.2f} USC")
+        send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {reason} · "
+                      f"{float(position.profit):.2f} USC" + ai_note(store))
         if float(position.profit) < 0:
             store.data["last_loss_at"] = time.time()
         store.data["closed"] = (store.data.get("closed", []) + [{
@@ -526,6 +535,119 @@ def candle_decision(policy: Policy) -> dict[str, Any]:
     if m1 is None or m5 is None or info is None:
         return {"side": None, "reason": "NO_RATES", "quality": {}}
     return predict(list(m1), list(m5), float(info.point), policy.strategy_cfg, policy.pyramid_cfg)
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def candle_rows(rates: Sequence[Any], count: int) -> list[dict[str, Any]]:
+    """The last `count` closed candles as o/h/l/c plus body and wick ratios."""
+    rows: list[dict[str, Any]] = []
+    for r in list(rates)[-count:]:
+        o, h, l, c = float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"])
+        span = h - l
+        rows.append({
+            "o": round(o, 2), "h": round(h, 2), "l": round(l, 2), "c": round(c, 2),
+            "body": round(abs(c - o) / span, 2) if span > 0 else 0.0,
+            "wick_up": round((h - max(o, c)) / span, 2) if span > 0 else 0.0,
+            "wick_dn": round((min(o, c) - l) / span, 2) if span > 0 else 0.0,
+        })
+    return rows
+
+
+def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
+                   store: Store) -> dict[str, Any] | None:
+    """The structured market read the model is asked to judge — candles,
+    indicators, the book and the recent trades, and never a secret."""
+    m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 60)
+    m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 40)
+    info = MT5.symbol_info(policy.symbol)
+    tick = MT5.symbol_info_tick(policy.symbol)
+    if m1 is None or m5 is None or info is None or tick is None or len(m1) < 25:
+        return None
+    m1_closed = list(m1[:-1])
+    m5_closed = list(m5[:-1])
+    m1_closes = [float(r["close"]) for r in m1_closed]
+    m5_closes = [float(r["close"]) for r in m5_closed]
+    equity = float(store.data.get("equity") or 0)
+    day_start = float(store.data.get("day_start_equity") or 0)
+    recent = (store.data.get("closed") or [])[-3:]
+    return {
+        "as_of": now_utc().isoformat(timespec="seconds"),
+        "symbol": policy.symbol,
+        "equity_usc": round(equity, 2),
+        "day_pnl_usc": round(equity - day_start, 2) if day_start > 0 else 0.0,
+        "spread_points": round((float(tick.ask) - float(tick.bid)) / float(info.point), 1),
+        "positions": [
+            {"side": p["side"], "open": p["open"], "sl": p["sl"], "tp": p["tp"],
+             "profit_usc": round(p["profit"], 2), "age_s": int(time.time() - p["time"])}
+            for p in book
+        ],
+        "recent_trades": [
+            {"side": t.get("side"), "profit_usc": round(float(t.get("profit") or 0), 2),
+             "reason": t.get("reason")}
+            for t in recent
+        ],
+        "m1_last_15": candle_rows(m1_closed, 15),
+        "m5_last_8": candle_rows(m5_closed, 8),
+        "indicators": {
+            "m1_ema9": round(ema(m1_closes, 9)[-1], 2),
+            "m1_ema21": round(ema(m1_closes, 21)[-1], 2),
+            "m5_ema9": round(ema(m5_closes, 9)[-1], 2),
+            "m5_ema21": round(ema(m5_closes, 21)[-1], 2),
+            "m1_rsi7": round(rsi_of(m1_closes, 7), 1),
+        },
+        "max_positions": policy.max_positions,
+        "lots": policy.lots,
+    }
+
+
+def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
+              spread_ok: bool) -> dict[str, Any] | None:
+    """One AI read per closed M1 candle, over the request/reply pair on the share.
+
+    The request goes to the Linux host, which holds the model keys; the reply
+    names its provider, or says no provider answered, which sends the caller
+    back to the deterministic rules. A wide spread with an empty book asks for
+    nothing: no entry could pass the guard, so no quota is spent."""
+    m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 3)
+    if m1 is None or len(m1) < 2:
+        return None
+    candle_id = int(float(m1[-2]["time"]))
+    if not spread_ok and not book:
+        return None
+    reply = read_json(BRAIN_REPLY)
+    if reply and reply.get("id") == candle_id:
+        return reply if reply.get("ok") else None
+    snapshot = brain_snapshot(policy, book, store)
+    if snapshot is None:
+        return None
+    try:
+        BRAIN_REQUEST.write_text(json.dumps({"id": candle_id, "snapshot": snapshot}),
+                                 encoding="utf-8")
+    except OSError:
+        return None
+    deadline = time.time() + BRAIN_WAIT_SECONDS
+    while time.time() < deadline:
+        reply = read_json(BRAIN_REPLY)
+        if reply and reply.get("id") == candle_id:
+            return reply if reply.get("ok") else None
+        time.sleep(0.4)
+    return None
+
+
+def ai_note(store: Store) -> str:
+    """The AI line for a Telegram notification, or nothing when there was none."""
+    ai = store.data.get("last_ai") or {}
+    if not ai.get("action"):
+        return ""
+    return (f"\nAI {ai.get('model_used', '?')} · {ai.get('action')} · "
+            f"conf {ai.get('confidence')} · {ai.get('reason', '')}")
 
 
 def fill_modes(info: Any) -> list[int]:
@@ -622,8 +744,9 @@ def open_order(policy: Policy, side: str, store: Store,
         f"<b>REYBOT · MT5 OPEN{' · PYRAMID' if pyramid else ''}</b>\n"
         f"{policy.symbol} · {side} {policy.lots} lot\n"
         f"entry {price:.2f} · SL {stop_points:.0f} pts · TP {target_points:.0f} pts\n"
-        f"{(decision or {}).get('reason', 'MANUAL')} · M5 {quality.get('trend', '?')}\n"
-        f"paper of record: LIVE CENT ACCOUNT"
+        f"{(decision or {}).get('reason', 'MANUAL')} · M5 {quality.get('trend', '?')}"
+        + ai_note(store)
+        + "\npaper of record: LIVE CENT ACCOUNT"
     )
 
 
@@ -649,12 +772,13 @@ def main() -> int:
               f"{pyramid.get('min_distance_points', 25)} pts from the last entry · "
               f"base {'in profit first' if pyramid.get('require_first_in_profit', False) else 'may be thin — distance is the gate'}")
     cfg = policy.strategy_cfg
-    log("ok", f"predictor · per-candle trigger on the last closed M1 · "
-              f"price vs EMA{cfg.get('m5_fast_ema', 9)} M5 "
-              f"({'slope ' + str(cfg.get('m5_min_slope_points', 0)) + ' pts' if cfg.get('m5_use_slope') else 'no slope'}) · "
-              f"body >= {cfg.get('min_body_ratio', 0.35)} · "
-              f"RSI{cfg.get('rsi_period', 7)} {cfg.get('rsi_buy_min', 50)}/{cfg.get('rsi_sell_max', 50)} "
-              f"(saturation {cfg.get('rsi_oversold', 15)}/{cfg.get('rsi_overbought', 85)}) · "
+    log("ok", f"predictor · two-sided per-candle trigger on the last closed M1 · "
+              f"TREND: candle vs EMA{cfg.get('m1_fast_ema', 9)} M1 + EMA{cfg.get('m5_fast_ema', 9)} M5 slope "
+              f">= {cfg.get('m5_min_slope_points', 0)} pts · "
+              f"BOUNCE: RSI{cfg.get('rsi_period', 7)} <= {cfg.get('rsi_bounce_buy_max', 30)} then a green close over the "
+              f"previous open / >= {cfg.get('rsi_bounce_sell_min', 70)} then a red close under it · "
+              f"body >= {cfg.get('min_body_ratio', 0.35)} on the trend path · "
+              f"saturation {cfg.get('rsi_oversold', 15)}/{cfg.get('rsi_overbought', 85)} · "
               f"atr >= {cfg.get('min_atr_points', 12)} pts · "
               f"flip exit {'ON' if policy.candle_flip_exit else 'OFF'}")
     log("ok", f"cadence · entry cooldown {policy.entry_cooldown_seconds}s between orders · "
@@ -681,7 +805,7 @@ def main() -> int:
         # open position of the host that actually sends the orders
         store.data["account"] = snap
         store.save()
-    interval = int(os.environ.get("MT5_POLL_SECONDS", "10"))
+    interval = int(os.environ.get("MT5_POLL_SECONDS", "5"))
     while True:
         try:
             snap = account_snapshot(policy)
@@ -696,76 +820,123 @@ def main() -> int:
             info = MT5.symbol_info(policy.symbol)
             tick = MT5.symbol_info_tick(policy.symbol)
             reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
-            if reasons:
-                store.data["last_error"] = ",".join(reasons)
-                store.data["decision"] = {"side": None, "reason": ",".join(reasons)}
-                store.save()
-            else:
-                store.data["last_error"] = ""
-                manage_open(policy, store)
-                book = open_book(policy)
+            store.data["last_error"] = ",".join(reasons)
+            # the open book is managed whatever the guard says: a breakeven
+            # snap or a time stop that is due is due even with a wide spread
+            manage_open(policy, store)
+            book = open_book(policy)
+            decision = candle_decision(policy)
+            store.data["decision"] = decision
+            store.data["book_size"] = len(book)
+            ai = brain_ask(policy, book, store, "SPREAD_TOO_WIDE" not in reasons)
+            if ai:
+                store.data["last_ai"] = {
+                    "model_used": ai.get("model_used", ""),
+                    "action": ai.get("action", ""),
+                    "confidence": ai.get("confidence", 0),
+                    "reason": ai.get("reason", ""),
+                    "at": now_utc().isoformat(),
+                }
+            # one line per change of mind, so the log shows the engine
+            # working instead of only the orders it sends
+            ai_tag = ""
+            if ai:
+                ai_tag = (f" · AI {ai.get('model_used', '?')} {ai.get('action')} "
+                          f"{ai.get('confidence')} {ai.get('reason', '')}")
+            stamp = f"{decision['side']}:{decision['reason']}{ai_tag}"
+            if stamp != store.data.get("logged_decision"):
+                store.data["logged_decision"] = stamp
+                quality = decision.get("quality") or {}
+                log("ok", f"predict {decision['side'] or 'FLAT'} · {decision['reason']} · "
+                          f"path {quality.get('path', '—')} · "
+                          f"body {quality.get('body_ratio', 0):.2f} · "
+                          f"rsi {quality.get('rsi', quality.get('rsi_low', 0)):.0f} · "
+                          f"m5 slope {quality.get('m5_slope_points', 0):.0f} pts · "
+                          f"atr {quality.get('atr_points', 0):.0f} pts · "
+                          f"{len(book)}/{policy.max_positions} in book{ai_tag}")
+            # the smart candle-flip exit: the last closed M1 candle
+            # swallowing the one before it against the book's side takes
+            # the minus and thin positions out early, before the hard stop
+            if book and policy.candle_flip_exit:
+                m1_flip = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 5)
+                if m1_flip is not None and len(m1_flip) >= 3 \
+                        and opposite_engulfing(list(m1_flip), book[0]["side"]):
+                    thin = [p for p in MT5.positions_get(symbol=policy.symbol) or []
+                            if float(p.profit) <= policy.candle_flip_max_profit_usc]
+                    if thin:
+                        log("ok", f"candle-flip exit — opposite engulfing on M1 · "
+                                  f"closing {len(thin)} position(s) at or under "
+                                  f"+{policy.candle_flip_max_profit_usc:.0f} USC")
+                        for position in thin:
+                            close_position(policy, position, "CANDLE_FLIP", store)
+                        book = open_book(policy)
+                        decision = candle_decision(policy)
+            if book and decision["side"] and decision["side"] != book[0]["side"] \
+                    and policy.close_on_reversal:
+                # the reversible candle: the whole book leaves together, the
+                # way the scalper says it should
+                for position in MT5.positions_get(symbol=policy.symbol) or []:
+                    close_position(policy, position, "REVERSAL", store)
+                log("ok", f"reversal close — {decision['reason']}")
                 decision = candle_decision(policy)
-                store.data["decision"] = decision
-                store.data["book_size"] = len(book)
-                # one line per change of mind, so the log shows the engine
-                # working instead of only the orders it sends
-                stamp = f"{decision['side']}:{decision['reason']}"
-                if stamp != store.data.get("logged_decision"):
-                    store.data["logged_decision"] = stamp
-                    quality = decision.get("quality") or {}
-                    log("ok", f"predict {decision['side'] or 'FLAT'} · {decision['reason']} · "
-                              f"body {quality.get('body_ratio', 0):.2f} · "
-                              f"rsi {quality.get('rsi', 0):.0f} · "
-                              f"m5 {quality.get('trend', '?')} · "
-                              f"atr {quality.get('atr_points', 0):.0f} pts · "
-                              f"{len(book)}/{policy.max_positions} in book")
-                # the smart candle-flip exit: the last closed M1 candle
-                # swallowing the one before it against the book's side takes
-                # the minus and thin positions out early, before the hard stop
-                if book and policy.candle_flip_exit:
-                    m1_flip = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 5)
-                    if m1_flip is not None and len(m1_flip) >= 3 \
-                            and opposite_engulfing(list(m1_flip), book[0]["side"]):
-                        thin = [p for p in MT5.positions_get(symbol=policy.symbol) or []
-                                if float(p.profit) <= policy.candle_flip_max_profit_usc]
-                        if thin:
-                            log("ok", f"candle-flip exit — opposite engulfing on M1 · "
-                                      f"closing {len(thin)} position(s) at or under "
-                                      f"+{policy.candle_flip_max_profit_usc:.0f} USC")
-                            for position in thin:
-                                close_position(policy, position, "CANDLE_FLIP", store)
-                            book = open_book(policy)
-                            decision = candle_decision(policy)
-                if book and decision["side"] and decision["side"] != book[0]["side"] \
-                        and policy.close_on_reversal:
-                    # the reversible candle: the whole book leaves together, the
-                    # way the scalper says it should
-                    for position in MT5.positions_get(symbol=policy.symbol) or []:
-                        close_position(policy, position, "REVERSAL", store)
-                    log("ok", f"reversal close — {decision['reason']}")
-                    decision = candle_decision(policy)
-                elif decision["side"] and armed:
-                    since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
-                    if policy.entry_cooldown_seconds and since_trade < policy.entry_cooldown_seconds:
-                        store.data["decision"] = {"side": decision["side"],
-                                                  "reason": "ENTRY_COOLDOWN"}
-                    elif not book:
-                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                        open_order(policy, decision["side"], store, decision)
-                    else:
-                        allowed, why = can_pyramid(
-                            book, decision["side"],
-                            float(tick.ask if decision["side"] == "BUY" else tick.bid),
-                            float(info.point), policy.pyramid_cfg,
-                            float(store.data.get("last_entry_candle", 0) or 0),
-                        )
-                        if allowed:
-                            store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                            open_order(policy, decision["side"], store, decision, pyramid=True)
-                        elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
-                            log("ok", f"pyramid held on {decision['side']} — {why}")
-                elif decision["side"] and not armed:
+            if not armed:
+                if decision["side"]:
                     log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
+                store.save()
+                time.sleep(interval)
+                continue
+            if reasons:
+                if store.data.get("logged_hold") != ",".join(reasons):
+                    store.data["logged_hold"] = ",".join(reasons)
+                    log("wa", f"orders held — {','.join(reasons)}")
+                store.save()
+                time.sleep(interval)
+                continue
+            store.data["logged_hold"] = ""
+            since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
+            on_cooldown = bool(policy.entry_cooldown_seconds) \
+                and since_trade < policy.entry_cooldown_seconds
+            ai_action = str((ai or {}).get("action") or "")
+            ai_conf = float((ai or {}).get("confidence") or 0)
+            if book and ai_action == "CLOSE_ALL" and ai_conf >= 65:
+                log("ok", f"AI close-all — {ai.get('reason', '')}")
+                for position in MT5.positions_get(symbol=policy.symbol) or []:
+                    close_position(policy, position, "AI_CLOSE_ALL", store)
+                book = open_book(policy)
+            elif not on_cooldown and not book and ai_action in ("BUY", "SELL") and ai_conf >= 65:
+                store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                open_order(policy, ai_action, store, decision)
+            elif not on_cooldown and book and (
+                    (ai_action == "ADD_PYRAMID" and ai_conf >= 65)
+                    or (ai_action == book[0]["side"] and ai_conf >= 70)):
+                allowed, why = can_pyramid(
+                    book, book[0]["side"],
+                    float(tick.ask if book[0]["side"] == "BUY" else tick.bid),
+                    float(info.point), policy.pyramid_cfg,
+                    float(store.data.get("last_entry_candle", 0) or 0),
+                )
+                if allowed:
+                    store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                    open_order(policy, book[0]["side"], store, decision, pyramid=True)
+                elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                    log("ok", f"pyramid held on {book[0]['side']} — {why}")
+            elif not on_cooldown and decision["side"]:
+                # the deterministic fallback: the two-sided per-candle trigger
+                if not book:
+                    store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                    open_order(policy, decision["side"], store, decision)
+                else:
+                    allowed, why = can_pyramid(
+                        book, decision["side"],
+                        float(tick.ask if decision["side"] == "BUY" else tick.bid),
+                        float(info.point), policy.pyramid_cfg,
+                        float(store.data.get("last_entry_candle", 0) or 0),
+                    )
+                    if allowed:
+                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                        open_order(policy, decision["side"], store, decision, pyramid=True)
+                    elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                        log("ok", f"pyramid held on {decision['side']} — {why}")
             store.save()
         except Exception as exc:  # keep the loop alive, keep the reason visible
             store.data["last_error"] = redact(str(exc))

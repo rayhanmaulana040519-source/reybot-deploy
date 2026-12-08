@@ -1,26 +1,33 @@
-"""REYBOT — the per-candle trigger for XAUUSDc (MT5 HFM cent).
+"""REYBOT — the two-sided per-candle trigger for XAUUSDc (MT5 HFM cent).
 
 One job: read the M1 candle that just closed and answer with a side for the
-candle that opens now, or with the code that says why not. Every rule is
-arithmetic on candles the terminal already delivered, so the same inputs always
-answer the same way and a refusal is a code (`DOJI_BLOCK`, `M5_TREND_BLOCK`, …)
-rather than a silent skip.
+candle that opens now, or with the code that says why not. The side is never
+locked to one direction: both a trend continuation and a bounce from
+exhaustion can call either BUY or SELL, so a falling M5 cannot veto a BUY
+forever.
 
 The rules, in the order the adapter asks for them:
 
   1. warm-up: fewer closed M1/M5 candles than the EMA, RSI and ATR need.
-  2. direction: the last CLOSED M1 candle — its open-to-close direction is the
-     candidate side for the candle now opening. A flat candle is refused.
-  3. fast trend: the candle's close must sit on the EMA9-of-M5 side the side
-     needs — above it for a BUY, below it for a SELL. That is the one trend
-     filter: no slow EMA, no multi-timeframe alignment. A slope check on the
-     EMA exists but is off by default (`m5_use_slope`).
-  4. candle quality: body / total range of that M1 candle must reach
-     `min_body_ratio` (0.35), so a doji or a needle both ways is never an entry.
-  5. momentum: RSI(7) on closed M1 candles must already lean the side's way
-     (>= 50 for a BUY, <= 50 for a SELL) without being saturated (beyond 85 /
-     below 15, a candle that has already spent its move).
-  6. range: the 14-bar M1 range must reach `min_atr_points`, so the target is
+  2. the candidate side, from the last CLOSED M1 candle, one of two paths:
+
+       a) trend follow: a bullish candle closing above the fast EMA of M1
+          while the fast EMA of M5 is rising is a BUY; the mirrored bearish
+          pair is a SELL.
+       b) bounce / micro reversal: RSI(7) on closed M1 candles touched the
+          sold-out zone (<= rsi_bounce_buy_max, 30) within the last three
+          closed candles and the new candle is green and closes above the
+          previous candle's open — a bullish engulfing or a long lower-wick
+          rejection both qualify. The mirrored sold-out-at-the-top pair is a
+          SELL. This path needs no EMA agreement at all.
+
+  3. candle quality: the trend path asks body / range >= min_body_ratio
+     (0.35); the bounce path asks instead for the engulfing body or the
+     rejection wick itself, so a hammer is not thrown away for being light.
+  4. exhaustion guard (trend path only): RSI(7) beyond 85 must not be chased
+     long, below 15 must not be chased short — a move that already spent
+     itself is the bounce path's job, not the trend path's.
+  5. range: the 14-bar M1 range must reach `min_atr_points`, so the target is
      reachable inside the candle's own noise.
 
 A position may be scaled into only while the book has room, at least
@@ -38,15 +45,16 @@ from typing import Any, Sequence
 
 DEFAULTS: dict[str, Any] = {
     "min_atr_points": 12,
+    "m1_fast_ema": 9,
     "m5_fast_ema": 9,
-    "m5_use_slope": False,
     "m5_min_slope_points": 0.0,
     "rsi_period": 7,
-    "rsi_buy_min": 50.0,
-    "rsi_sell_max": 50.0,
     "rsi_overbought": 85.0,
     "rsi_oversold": 15.0,
+    "rsi_bounce_buy_max": 30.0,
+    "rsi_bounce_sell_min": 70.0,
     "min_body_ratio": 0.35,
+    "min_rejection_wick": 0.5,
 }
 
 PYRAMID_DEFAULTS: dict[str, Any] = {
@@ -84,6 +92,18 @@ def body_ratio(bar: Any) -> float:
     return abs(float(bar["close"]) - float(bar["open"])) / span
 
 
+def wick_ratios(bar: Any) -> tuple[float, float]:
+    """(upper wick, lower wick) as a share of the candle's total range."""
+    high = float(bar["high"])
+    low = float(bar["low"])
+    span = high - low
+    if span <= 0:
+        return 0.0, 0.0
+    top = max(float(bar["open"]), float(bar["close"]))
+    bottom = min(float(bar["open"]), float(bar["close"]))
+    return (high - top) / span, (bottom - low) / span
+
+
 def rsi(closes: Sequence[float], period: int = 7) -> float:
     """Wilder's RSI on closed candles; 50 when there is nothing to measure."""
     if len(closes) <= period:
@@ -100,35 +120,6 @@ def rsi(closes: Sequence[float], period: int = 7) -> float:
         return 100.0
     rs = (gains / period) / (losses / period)
     return 100.0 - (100.0 / (1.0 + rs))
-
-
-def m5_side(
-    m5_closes: Sequence[float],
-    price: float,
-    fast: int = 9,
-    use_slope: bool = False,
-    min_slope_points: float = 0.0,
-    point: float = 0.01,
-) -> tuple[str, dict[str, float]]:
-    """UP, DOWN or FLAT from one price against the fast EMA of the closed M5
-    candles. `price` is the M1 close the entry would ride; the one trend filter
-    is which side of the EMA it is on. With `use_slope` on, the EMA must also
-    lean the same way by at least `min_slope_points`."""
-    if len(m5_closes) < fast + 2:
-        return "FLAT", {"ema": 0.0, "slope_points": 0.0}
-    series = ema(list(m5_closes), fast)
-    if len(series) < 2:
-        return "FLAT", {"ema": 0.0, "slope_points": 0.0}
-    now = series[-1]
-    slope_points = (series[-1] - series[-2]) / point if point else 0.0
-    detail = {"ema": now, "slope_points": slope_points}
-    if use_slope and abs(slope_points) < min_slope_points:
-        return "FLAT", detail
-    if price > now and (not use_slope or slope_points > 0):
-        return "UP", detail
-    if price < now and (not use_slope or slope_points < 0):
-        return "DOWN", detail
-    return "FLAT", detail
 
 
 def predict(
@@ -152,51 +143,83 @@ def predict(
     highs = [float(r["high"]) for r in m1_closed]
     lows = [float(r["low"]) for r in m1_closed]
     last = m1_closed[-1]
+    prev = m1_closed[-2]
     open_ = float(last["open"])
     close = closes[-1]
-
-    side = "BUY" if close > open_ else "SELL" if close < open_ else None
-    if side is None:
-        return {"side": None, "reason": "FLAT_CANDLE", "quality": {}}
+    high = highs[-1]
+    low = lows[-1]
+    candle_range = high - low
 
     quality: dict[str, Any] = {"candle_close": round(close, 2)}
 
-    body = body_ratio(last)
-    quality["body_ratio"] = round(body, 3)
-    if body < float(setting(cfg, "min_body_ratio")):
-        return {"side": None, "reason": "DOJI_BLOCK", "quality": quality}
+    # the two paths are evaluated symmetrically, whichever side they call
+    ema9_m1 = ema(closes, int(setting(cfg, "m1_fast_ema")))
+    m5_closes = [float(r["close"]) for r in m5_rates[:-1]]
+    ema9_m5 = ema(m5_closes, int(setting(cfg, "m5_fast_ema")))
+    ema9_m1_now = ema9_m1[-1] if ema9_m1 else 0.0
+    ema9_m5_now = ema9_m5[-1] if ema9_m5 else 0.0
+    slope_m5_points = ((ema9_m5[-1] - ema9_m5[-2]) / point) if len(ema9_m5) > 1 and point else 0.0
+    quality["m1_ema9"] = round(ema9_m1_now, 2)
+    quality["m5_ema9"] = round(ema9_m5_now, 2)
+    quality["m5_slope_points"] = round(slope_m5_points, 1)
 
-    trend, trend_detail = m5_side(
-        [float(r["close"]) for r in m5_rates[:-1]],
-        close,
-        int(setting(cfg, "m5_fast_ema")),
-        bool(setting(cfg, "m5_use_slope")),
-        float(setting(cfg, "m5_min_slope_points")),
-        point,
-    )
-    quality["trend"] = trend
-    quality["trend_ema"] = round(trend_detail.get("ema", 0.0), 2)
-    quality["trend_slope_points"] = round(trend_detail.get("slope_points", 0.0), 1)
-    if (side == "BUY" and trend != "UP") or (side == "SELL" and trend != "DOWN"):
-        return {"side": None, "reason": "M5_TREND_BLOCK", "quality": quality}
+    side: str | None = None
+    path = ""
+    min_slope = float(setting(cfg, "m5_min_slope_points"))
+    if close > open_ and close > ema9_m1_now and slope_m5_points > min_slope:
+        side, path = "BUY", "TREND_FOLLOW"
+    elif close < open_ and close < ema9_m1_now and slope_m5_points < -min_slope:
+        side, path = "SELL", "TREND_FOLLOW"
+
+    if side is None:
+        # the bounce path: exhaustion in the sold-out or bought-out zone, then
+        # a candle that closes back over the previous one's open
+        wick_up, wick_dn = wick_ratios(last)
+        p_open = float(prev["open"])
+        p_top = max(float(prev["open"]), float(prev["close"]))
+        p_bot = min(float(prev["open"]), float(prev["close"]))
+        bull_engulf = close > open_ and open_ <= p_bot and close >= p_top
+        bear_engulf = close < open_ and open_ >= p_top and close <= p_bot
+        rsi_window = [rsi(closes[:-k], int(setting(cfg, "rsi_period"))) for k in (1, 2, 3)]
+        rsi_low = min(rsi_window)
+        rsi_high = max(rsi_window)
+        quality["rsi_low"] = round(rsi_low, 1)
+        quality["rsi_high"] = round(rsi_high, 1)
+        if candle_range > 0:
+            quality["wick_up"] = round(wick_up, 2)
+            quality["wick_dn"] = round(wick_dn, 2)
+        bounce_buy = (rsi_low <= float(setting(cfg, "rsi_bounce_buy_max")) and close > open_
+                      and (close > p_open or bull_engulf
+                           or wick_dn >= float(setting(cfg, "min_rejection_wick"))))
+        bounce_sell = (rsi_high >= float(setting(cfg, "rsi_bounce_sell_min")) and close < open_
+                       and (close < p_open or bear_engulf
+                            or wick_up >= float(setting(cfg, "min_rejection_wick"))))
+        if bounce_buy:
+            side, path = "BUY", "BOUNCE"
+        elif bounce_sell:
+            side, path = "SELL", "BOUNCE"
+    if side is None:
+        quality["body_ratio"] = round(body_ratio(last), 3)
+        return {"side": None, "reason": "NO_SIGNAL", "quality": quality}
+
+    quality["path"] = path
+    quality["body_ratio"] = round(body_ratio(last), 3)
+
+    value = rsi(closes, int(setting(cfg, "rsi_period")))
+    quality["rsi"] = round(value, 1)
+    if path == "TREND_FOLLOW":
+        body = float(quality["body_ratio"])
+        if body < float(setting(cfg, "min_body_ratio")):
+            return {"side": None, "reason": "DOJI_BLOCK", "quality": quality}
+        if side == "BUY" and value > float(setting(cfg, "rsi_overbought")):
+            return {"side": None, "reason": "RSI_EXTREME", "quality": quality}
+        if side == "SELL" and value < float(setting(cfg, "rsi_oversold")):
+            return {"side": None, "reason": "RSI_EXTREME", "quality": quality}
 
     atr_points = sum(highs[i] - lows[i] for i in range(-14, 0)) / 14.0 / point
     quality["atr_points"] = round(atr_points, 1)
     if atr_points < float(setting(cfg, "min_atr_points")):
         return {"side": None, "reason": "ATR_BLOCK", "quality": quality}
-
-    value = rsi(closes, int(setting(cfg, "rsi_period")))
-    quality["rsi"] = round(value, 1)
-    if side == "BUY":
-        if value < float(setting(cfg, "rsi_buy_min")):
-            return {"side": None, "reason": "RSI_BLOCK", "quality": quality}
-        if value > float(setting(cfg, "rsi_overbought")):
-            return {"side": None, "reason": "RSI_EXTREME", "quality": quality}
-    else:
-        if value > float(setting(cfg, "rsi_sell_max")):
-            return {"side": None, "reason": "RSI_BLOCK", "quality": quality}
-        if value < float(setting(cfg, "rsi_oversold")):
-            return {"side": None, "reason": "RSI_EXTREME", "quality": quality}
 
     quality["points_from_open"] = round((close - open_) / point, 1)
     return {"side": side, "reason": "PREDICT_" + side, "quality": quality}
