@@ -1334,6 +1334,9 @@ const dist = join(root, 'dist');
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 cpSync(join(root, 'index.html'), join(dist, 'index.html'));
+for (const asset of ['manifest.json', 'favicon.png', 'apple-touch-icon.png']) {
+  if (existsSync(join(root, asset))) cpSync(join(root, asset), join(dist, asset));
+}
 if (existsSync(join(root, 'css'))) cpSync(join(root, 'css'), join(dist, 'css'), { recursive: true });
 if (existsSync(join(root, 'js'))) cpSync(join(root, 'js'), join(dist, 'js'), { recursive: true });
 if (existsSync(join(root, 'README.md'))) cpSync(join(root, 'README.md'), join(dist, 'README.md'));
