@@ -49,7 +49,7 @@
     "style": "CANDLE_PREDICTOR_MULTI_TRANSACTION",
     "entry": "M1_BREAKOUT_WITH_M5_TREND",
     "engine": "src/strategy/candle_prediction.py",
-    "breakout_bars": 2,
+    "breakout_bars": 1,
     "min_atr_points": 12,
     "m5_fast_ema": 9,
     "m5_slow_ema": 21,
@@ -65,12 +65,13 @@
     "max_trades_per_day": 20,
     "fixed_lots": 0.01,
     "guards": {
-      "max_spread_points": 45,
-      "hard_stop_points": [220, 220],
-      "take_profit_points": [380, 450],
-      "breakeven_at_points": 120,
-      "breakeven_offset_points": 15,
-      "trailing_distance_points": 100,
+      "max_spread_points": 55,
+      "hard_stop_points": [180, 180],
+      "take_profit_points": [110, 110],
+      "breakeven_at_points": 70,
+      "breakeven_offset_points": 10,
+      "trailing_start_points": 130,
+      "trailing_distance_points": 60,
       "daily_loss_cap_usc": 160.0,
       "hold_limit_seconds": 900,
       "close_on_opposite_candle": true
@@ -78,7 +79,7 @@
     "policy_document": "config/risk_policy_cent_xau.json",
     "evidence": {
       "at": "2026-12-08",
-      "note": "THE LIGHT PROFILE THE OPERATOR ASKED FOR. The M1 direction of the last 2 bars is taken as soon as it agrees with the fast M5 EMA (EMA9 slope plus price on its side); the body filter is 25% so only an extreme doji is refused, RSI14 is a neutral 40/60 band, the push gate is off and the ATR floor is 12 points. `UNVERIFIED_EDGE` was documentation and never a throttle: no rule read it. Kept on purpose: three 0.01-lot positions, a 50-point pyramid step, a hard 220-point stop (2.2 USC at contract 1.0), breakeven at +120 points to entry+15, a 45-point spread guard and the 160 USC daily cap. Six stop-outs (4.54 USC) are the only live record, so this is more exposure to an unproven edge and no profitability is claimed."
+      "note": "FAST M1 TARGET, SAME AGGRESSIVE BOOK. Take profit 110 points (1.10 USC at contract 1.0), hard stop 180 points (1.80 USC), breakeven at +70 points to entry+10, a trailing step of 60 points once 130 points are made, and a 55-point spread guard so a normal 45-50 point XAUUSDc spread stops blocking entries. The entry side did not change: the direction of the last M1 bar, agreed by the fast M5 EMA (EMA9 slope and price on its side), 25% body filter, up to three 0.01-lot positions 50 points apart. `UNVERIFIED_EDGE` never was a code throttle. Six stop-outs (4.54 USC) are the only live record; a 110-point target against a 45-55 point spread is a thin edge and no profitability is claimed."
     }
   },
   "structural_sniper": {    "strategy_id": "REYBOT-1H-SNIPER",

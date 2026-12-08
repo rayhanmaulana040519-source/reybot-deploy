@@ -564,7 +564,9 @@ def open_order(policy: Policy, side: str, store: Store,
         log("wa", "account does not allow trading — no order sent")
         return
     point = float(info.point)
-    stop_points = min(max(policy.stop_points[0], 220.0), policy.stop_points[1])
+    # the policy states its own band and there is no hidden floor in code: the
+    # stop is the top of the band, so a 180-point policy really is 180 points
+    stop_points = min(max(policy.stop_points[0], 1.0), policy.stop_points[1])
     low, high = policy.take_profit_range
     target_points = min(max(policy.take_profit_points, low), high)
     is_buy = side == "BUY"
