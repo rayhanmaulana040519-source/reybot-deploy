@@ -157,7 +157,7 @@ def main():
         chunk = m5[start:start + 5]
         m25_buckets.append({"open": chunk[0]["open"], "high": max(c["high"] for c in chunk),
                             "low": min(c["low"] for c in chunk), "close": chunk[-1]["close"]})
-    print(f"{len(m5)} M5 bars from {len(m1)} M1 bars", flush=True)
+    print(f"{len(m5)} M5 bars from {len(bars)} M1 bars", flush=True)
     rows = []
     count = 0
     for tp, sl, body, bounce, be, slope in itertools.product(TPS, SLS, BODIES, BOUNCES, BES, SLOPES):
