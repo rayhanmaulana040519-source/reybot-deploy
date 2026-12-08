@@ -59,6 +59,10 @@ services:
       ACCOUNT_CURRENCY: USC
       MT5_LIVE_ARMED: "false"
       MT5_POLL_SECONDS: "10"
+      VNC_PASSWORD: ${VNC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:5900:5900"
+      - "127.0.0.1:6080:6080"
     volumes:
       - reybot-state:/app/state
     security_opt:

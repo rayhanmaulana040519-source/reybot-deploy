@@ -62,6 +62,16 @@ RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 2; \
     wineserver -k || true; \
     rm -f /tmp/mt5setup.exe; \
     test -f "/wine/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+# The X client libraries and a VNC server go in AFTER the installer: with them
+# present the silent installer opens a window and hangs, which is why the two
+# steps are separate layers. At runtime the terminal gets a real X session, a
+# VNC view on it, and a browser view through noVNC.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+       libx11-6 libxext6 libxrender1 libxi6 libxtst6 libxcursor1 \
+       libxrandr2 libxfixes3 libxinerama1 libxkbcommon0 libxcomposite1 \
+       libxdamage1 libxcb1 libxkbcommon-x11-0 x11vnc novnc websockify \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY config/ /app/config/
 COPY src/ /app/src/
 
