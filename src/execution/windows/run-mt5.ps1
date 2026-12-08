@@ -25,10 +25,11 @@ $env:PYTHONUTF8 = '1'
 $env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
 $env:MT5_LIVE_ARMED = 'false'
 
-# two books on the one terminal: the promoted M15 gold book and the 24/7
-# gold book, each with its own policy, state file and magic number. The
-# brain and the history-dump duty ride on the first book only.
-$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false}]'
+# three books on the one terminal: the promoted M15 gold book, the 24/7
+# gold book, and the EUR gold book, each with its own policy, state file
+# and magic number. The brain and the history-dump duty ride on the first
+# book only.
+$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":false}]'
 
 if (-not (Test-Path $share)) {
   & net use $share /persistent:yes 2>&1 | Out-Null

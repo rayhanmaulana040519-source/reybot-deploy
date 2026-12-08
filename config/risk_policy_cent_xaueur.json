@@ -1,0 +1,83 @@
+{
+  "policy_id": "reybot-cent-xaueur-v1",
+  "mode": "LIVE",
+  "venue": "MT5_HFM_CENT",
+  "symbol": "XAUEURc",
+  "account_currency": "USC",
+  "conversion_note": "Gold quoted in EUR: the account is USD, so the broker converts PnL at its own EURUSD rate. One point (0.01 EUR per oz) on a 0.01-lot position is about 0.011-0.012 USC, not the flat 0.0100 USC the replay assumed — the real money scale is the replay's times EURUSD (about 1.1-1.2). That scaling is uniform, so the replay's profit factor and win rate carry over; the USC figures below are the replay's and read about 15% low. Margin is posted in EUR and converted.",
+  "account": {
+    "reference_equity_usc": "520.0",
+    "approx_idr_reference": "84500",
+    "max_open_positions": 1,
+    "max_total_lots": "0.01",
+    "allow_layering": false
+  },
+  "position": {
+    "fixed_lots": "0.01",
+    "max_lots": "0.01",
+    "magic": 615103,
+    "deviation_points": 20
+  },
+  "strategy": {
+    "timeframes": ["15m", "75m"],
+    "style": "M15_WIDE_TARGET_TREND_TRIGGER",
+    "entry": "TWO_SIDED_M15_TREND_OR_BOUNCE",
+    "entry_timeframe": "15m",
+    "hold_limit_seconds": 9000,
+    "min_atr_points": 20,
+    "m1_fast_ema": 9,
+    "m5_fast_ema": 9,
+    "m5_min_slope_points": 0,
+    "min_body_ratio": 0.3,
+    "rsi_period": 7,
+    "rsi_overbought": 85,
+    "rsi_oversold": 15,
+    "rsi_bounce_buy_max": 30,
+    "rsi_bounce_sell_min": 70,
+    "min_rejection_wick": 0.5,
+    "candle_flip_exit": true,
+    "candle_flip_max_profit_usc": 0,
+    "close_on_opposite_candle": false,
+    "require_spread_ok": true
+  },
+  "objective": {
+    "target_streak": 5,
+    "rebuild_confidence": 70,
+    "rebuild_body_ratio": 0.5
+  },
+  "pyramiding": {
+    "enabled": false,
+    "max_positions": 1,
+    "min_distance_points": 15,
+    "max_unprotected_positions": 1,
+    "require_first_in_profit": false
+  },
+  "guards": {
+    "max_spread_points": 120,
+    "adaptive_spread_buffer_points": 8,
+    "spread_window_seconds": 1800,
+    "rollover_block_minutes": 15,
+    "hard_stop_points": { "min": 924, "max": 924 },
+    "take_profit_points": { "min": 2464, "max": 2464 },
+    "breakeven_at_points": 49,
+    "breakeven_offset_points": 24,
+    "trailing_start_points": 225,
+    "trailing_distance_points": 150,
+    "basket_target_usc": "0.90",
+    "basket_giveback_usc": "0.30",
+    "intrabar_seconds": 15,
+    "daily_loss_cap_usc": "160.0",
+    "max_trades_per_day": 20,
+    "cooldown_between_entries_seconds": 0,
+    "cooldown_after_loss_seconds": 3600,
+    "fail_closed_on_stale_tick_seconds": 15
+  },
+  "fees": {
+    "note": "The measured spread on XAUEURc is about 92 points (EUR points), the widest of the three gold books, which is why its spread guard is higher and its edge thinner.",
+    "assumed_spread_points": 92
+  },
+  "promotion": {
+    "status": "PROMOTED BY OUT-OF-SAMPLE GRID — THIRD BOOK",
+    "evidence": "Promoted 2026-12-08 from the per-symbol settings search (config/mt5_grid_symbols.json): replayed on 100000 real HFM M1 bars with the same M15 predictor and tight breakeven, this symbol answered +406.64 USC out-of-sample over 1120 trades with a profit factor of 1.68 and a 34.4% win rate at TP 2464 / SL 924 / BE 49 (the replay's USC scale, before the EURUSD uplift noted above). Contract verified live: point 0.01, contract 1.0, volume min 0.01, spread about 92 EUR-points. Three gold books on one account trade one underlying: worst concurrent case across all three is about 37 USC, roughly 7% of capital, and the 25% equity floor still caps the account. No configuration guarantees a profit and none is claimed; this book is promoted to be watched."
+  }
+}
