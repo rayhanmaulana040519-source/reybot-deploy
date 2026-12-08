@@ -11,7 +11,7 @@
 // never stalls waiting for a model. No key value ever reaches the share, a
 // log line or the page.
 
-import { readFile, writeFile, rename } from 'node:fs/promises';
+import { readFile, writeFile, rename, readdir, unlink } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 
 const ACTIONS = new Set(['BUY', 'SELL', 'ADD_PYRAMID', 'CLOSE_ALL', 'HOLD']);
@@ -73,16 +73,31 @@ async function groq(prompt, envText, fetchImpl) {
 export function startBrain(runtime, statePath, log) {
   const dir = dirname(statePath);
   const requestPath = join(dir, 'brain-request.json');
-  const replyPath = join(dir, 'brain-reply.json');
   const envText = (name) => String(process.env[name] || '').trim();
   let lastId = null;
   let busy = false;
 
-  async function writeReply(reply) {
-    const tmp = replyPath + '.tmp';
+  /* one file per candle: a name the guest has never seen cannot sit in its
+     SMB client cache in a bad state, which is what froze the single shared
+     reply file (the guest could stat it but every open returned EINVAL) */
+  function replyPath(id) {
+    return join(dir, 'brain-reply-' + id + '.json');
+  }
+
+  async function writeReply(id, reply) {
+    const tmp = replyPath(id) + '.tmp';
     await writeFile(tmp, JSON.stringify(reply));
-    try { await rename(tmp, replyPath); }
-    catch (e) { await writeFile(replyPath, JSON.stringify(reply)); }
+    await rename(tmp, replyPath(id));
+    /* keep the share small: the newest two replies stay, the rest go */
+    try {
+      const old = (await readdir(dir)).filter((n) =>
+        (n.startsWith('brain-reply-') || n.startsWith('brain-reply.json')) &&
+        n !== replyPath(id) && !n.endsWith('.tmp'));
+      old.sort();
+      for (const name of old.slice(0, Math.max(0, old.length - 2))) {
+        await unlink(join(dir, name)).catch(() => null);
+      }
+    } catch (e) { /* a full share is never a trading problem */ }
   }
 
   async function tick() {
@@ -102,7 +117,7 @@ export function startBrain(runtime, statePath, log) {
         const g = await groq(prompt, envText, runtime.fetchImpl || fetch);
         if (g.ok) { answer = g; provider = 'groq'; }
         else {
-          await writeReply({ id: id, ok: false, model_used: 'deterministic_fallback',
+          await writeReply(id, { id: id, ok: false, model_used: 'deterministic_fallback',
             reason: String(answer.reason || '') + '/' + String(g.reason || '') });
           log('candle ' + id + ' — no provider (' + answer.reason + ' / ' + g.reason +
             ') · the adapter runs its own rules');
@@ -120,7 +135,7 @@ export function startBrain(runtime, statePath, log) {
         confidence: Math.max(0, Math.min(100, Number(parsed.confidence) || 0)),
         reason: String(parsed.reason || '').slice(0, 160)
       };
-      await writeReply(reply);
+      await writeReply(id, reply);
       log('candle ' + id + ' — ' + reply.model_used + ' · ' + reply.action +
         ' · conf ' + reply.confidence + ' · ' + reply.reason);
     } catch (e) {

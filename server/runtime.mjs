@@ -520,8 +520,10 @@ export class PaperRuntime {
             signal: ctl.signal
           });
         } catch (e) {
+          /* a transport error is one slot's problem: the next key still gets
+             its chance instead of the whole rotation ending here */
           this.model.lastReason = 'TRANSPORT';
-          return { ok: false, reason: 'TRANSPORT' };
+          continue;
         }
         if (res.ok) {
           const body = await res.json().catch(() => null);

@@ -70,11 +70,12 @@ MAGIC = int(os.environ.get("MT5_MAGIC", "615100"))
 
 # The AI candle brain: this adapter holds no secret, so the model call happens
 # on the Linux host that already keeps the Gemini slots and the Groq fallback.
-# One request file per closed M1 candle goes onto the share, one reply comes
-# back; while no reply names this candle, the deterministic rules decide.
+# One request file per closed M1 candle goes onto the share, one reply file
+# comes back (brain-reply-<id>.json, a name the guest has never seen, so the
+# SMB client cache cannot serve it in a stuck state); while no reply names
+# this candle, the deterministic rules decide.
 BRAIN_REQUEST = STATE_DIR / "brain-request.json"
-BRAIN_REPLY = STATE_DIR / "brain-reply.json"
-BRAIN_WAIT_SECONDS = float(os.environ.get("MT5_BRAIN_WAIT_SECONDS", "8") or 8)
+BRAIN_WAIT_SECONDS = float(os.environ.get("MT5_BRAIN_WAIT_SECONDS", "10") or 10)
 
 
 def env_value(name: str, default: str = "") -> str:
@@ -607,6 +608,14 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
     }
 
 
+def consumed(path: Path) -> None:
+    """A reply is read once; taking the file away keeps the share tidy."""
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
 def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
               spread_ok: bool) -> dict[str, Any] | None:
     """One AI read per closed M1 candle, over the request/reply pair on the share.
@@ -621,8 +630,10 @@ def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
     candle_id = int(float(m1[-2]["time"]))
     if not spread_ok and not book:
         return None
-    reply = read_json(BRAIN_REPLY)
-    if reply and reply.get("id") == candle_id:
+    reply_path = STATE_DIR / f"brain-reply-{candle_id}.json"
+    reply = read_json(reply_path)
+    if reply is not None:
+        consumed(reply_path)
         return reply if reply.get("ok") else None
     snapshot = brain_snapshot(policy, book, store)
     if snapshot is None:
@@ -634,8 +645,9 @@ def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
         return None
     deadline = time.time() + BRAIN_WAIT_SECONDS
     while time.time() < deadline:
-        reply = read_json(BRAIN_REPLY)
-        if reply and reply.get("id") == candle_id:
+        reply = read_json(reply_path)
+        if reply is not None:
+            consumed(reply_path)
             return reply if reply.get("ok") else None
         time.sleep(0.4)
     return None
