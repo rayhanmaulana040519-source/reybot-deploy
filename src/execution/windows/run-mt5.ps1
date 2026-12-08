@@ -10,26 +10,26 @@
 # and the Telegram pair. MT5_LIVE_ARMED is read here too and stays false until
 # the operator arms it — an order leaves only when it is exactly "true".
 #
-# The state file goes to Z: (the shared folder), so the Linux stack reads the
-# same book this adapter trades.
+# The state file goes to the shared folder, so the Linux stack reads the same
+# book this adapter trades. It is addressed by its UNC path, not as Z: — a drive
+# letter is per logon session, and the scheduled task does not run in the session
+# that maps it.
 
 $ErrorActionPreference = 'Continue'
 $root = 'C:\REYBOT'
 $log = Join-Path $root 'mt5-adapter.log'
+$share = '\\host.lan\Data'
 
-$env:REYBOT_STATE_DIR = 'Z:\'
+$env:REYBOT_STATE_DIR = $share
 $env:PYTHONUTF8 = '1'
 $env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
 $env:MT5_LIVE_ARMED = 'false'
 
-# The shared folder is a network drive and its mapping can drop (a reboot or an
-# idle SMB session): without it the adapter cannot create its state directory, so
-# it is mapped again here, before anything is written.
-if (-not (Test-Path 'Z:\')) {
-  & net use 'Z:' '\\host.lan\Data' /persistent:yes 2>&1 | Out-Null
+if (-not (Test-Path $share)) {
+  & net use $share /persistent:yes 2>&1 | Out-Null
   Start-Sleep -Seconds 2
 }
-if (-not (Test-Path 'Z:\')) {
+if (-not (Test-Path $share)) {
   ("{0} shared folder is not reachable — adapter stays off" -f (Get-Date).ToString('s')) | Add-Content -Path $log
   return
 }
@@ -45,7 +45,7 @@ if (Test-Path $envFile) {
 
 # the policy document is copied beside the adapter, so a restart needs nothing
 $policy = Join-Path $root 'risk_policy_cent_xau.json'
-if (-not (Test-Path $policy)) { Copy-Item 'Z:\risk_policy_cent_xau.json' -Destination $policy -Force }
+if (-not (Test-Path $policy)) { Copy-Item (Join-Path $share 'risk_policy_cent_xau.json') -Destination $policy -Force }
 
 $python = 'C:\Program Files\Python311\python.exe'
 if (-not (Test-Path $python)) { $python = 'python' }
