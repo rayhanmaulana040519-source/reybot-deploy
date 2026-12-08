@@ -57,7 +57,7 @@
     "adaptive_spread_buffer_points": 6,
     "spread_window_seconds": 1800,
     "rollover_block_minutes": 0,
-    "hard_stop_points": { "min": 1536, "max": 1536 },
+    "hard_stop_points": { "min": 900, "max": 900 },
     "take_profit_points": { "min": 2458, "max": 2458 },
     "breakeven_at_points": 49,
     "breakeven_offset_points": 24,

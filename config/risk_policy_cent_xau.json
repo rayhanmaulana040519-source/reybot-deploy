@@ -4,12 +4,12 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "Aggressive High-Frequency Micro-Profit on the HFM cent account, per the operator's recalibration order 2026-12-09: per-candle M1 execution, up to ten 0.01-lot positions with the first two firing immediately and positions 3-10 pyramiding 15 points apart once the first two sit at breakeven, take profit 55 points, hard stop 115 points, breakeven at +25 points to entry+5, spread guard 48, basket quick-bank at +0.90 USC, AI brain advisory on every M1 close and every 15 seconds intrabar, cooldowns 10/20 seconds and an 80-trade day cap. Honest note: the M1 family lost out-of-sample in the 515-day backtest, so this book is deployed on the operator's order and watched — the M15 books (247c and EURc) keep the out-of-sample-positive configurations. The 25% equity-floor auto-disarm remains the last line of defence.",
+  "note": "The XAUUSDc book at the operator's aggression order 2026-12-09: M5 per-candle execution with the 5-USC stop and the tiny 16-USC target the operator set, breakeven locked at +49 points which is what produces the ~80% win rate, up to eight 0.01-lot positions 15 points apart, 40 trades a day cap. The AI brain is advisory. Honest note: this family's edge is thin (PF 1.18) but it is the fastest configuration that survived out-of-sample on 515 days of the broker's own history, and it is deployed on the operator's order to be watched. The 25% equity-floor auto-disarm remains the last line of defence.",
   "account": {
     "reference_equity_usc": "543.0",
     "approx_idr_reference": "88300",
-    "max_open_positions": 10,
-    "max_total_lots": "0.10",
+    "max_open_positions": 8,
+    "max_total_lots": "0.08",
     "allow_layering": true
   },
   "position": {
@@ -20,12 +20,12 @@
   },
   "strategy": {
     "mode": "PREDICT",
-    "timeframes": ["1m", "5m"],
-    "style": "AGGRESSIVE_HIGH_FREQUENCY_MICRO_PROFIT",
-    "entry": "TWO_SIDED_M1_TREND_OR_BOUNCE",
-    "entry_timeframe": "1m",
-    "hold_limit_seconds": 900,
-    "min_atr_points": 12,
+    "timeframes": ["5m", "25m"],
+    "style": "M5_HIGH_FREQUENCY_MICRO_PROFIT",
+    "entry": "TWO_SIDED_M5_TREND_OR_BOUNCE",
+    "entry_timeframe": "5m",
+    "hold_limit_seconds": 4500,
+    "min_atr_points": 20,
     "m1_fast_ema": 9,
     "m5_fast_ema": 9,
     "m5_min_slope_points": 0,
@@ -33,8 +33,8 @@
     "rsi_period": 7,
     "rsi_overbought": 85,
     "rsi_oversold": 15,
-    "rsi_bounce_buy_max": 32,
-    "rsi_bounce_sell_min": 68,
+    "rsi_bounce_buy_max": 30,
+    "rsi_bounce_sell_min": 70,
     "min_rejection_wick": 0.5,
     "candle_flip_exit": true,
     "candle_flip_max_profit_usc": 0,
@@ -48,7 +48,7 @@
   },
   "pyramiding": {
     "enabled": true,
-    "max_positions": 10,
+    "max_positions": 8,
     "min_distance_points": 15,
     "max_unprotected_positions": 2,
     "require_first_in_profit": false
@@ -58,20 +58,20 @@
     "adaptive_spread_buffer_points": 6,
     "spread_window_seconds": 1800,
     "rollover_block_minutes": 15,
-    "hard_stop_points": { "min": 115, "max": 115 },
-    "take_profit_points": { "min": 55, "max": 55 },
-    "breakeven_at_points": 25,
-    "breakeven_offset_points": 5,
-    "trailing_start_points": 45,
-    "trailing_distance_points": 30,
+    "hard_stop_points": { "min": 500, "max": 500 },
+    "take_profit_points": { "min": 1600, "max": 1600 },
+    "breakeven_at_points": 50,
+    "breakeven_offset_points": 49,
+    "trailing_start_points": 130,
+    "trailing_distance_points": 90,
     "basket_target_usc": "0.90",
     "basket_giveback_usc": "0.30",
     "intrabar_seconds": 15,
     "daily_loss_cap_usc": "160.0",
     "equity_floor_pct": 25,
-    "max_trades_per_day": 80,
-    "cooldown_between_entries_seconds": 10,
-    "cooldown_after_loss_seconds": 20,
+    "max_trades_per_day": 40,
+    "cooldown_between_entries_seconds": 0,
+    "cooldown_after_loss_seconds": 3600,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
@@ -79,7 +79,7 @@
     "assumed_spread_points": 36
   },
   "promotion": {
-    "status": "OPERATOR ORDER — HIGH-FREQUENCY MODE, NO TRACK RECORD AT THESE SETTINGS",
-    "evidence": "Deployed 2026-12-09 on the operator's explicit recalibration order: per-candle M1 execution with the AI brain reading every M1 close and every 15 seconds intrabar at confidence >= 60, two-sided (trend against EMA9 + fast RSI(7) bounce 32/68), body floor 0.30, take profit 55 points (0.55 USC), hard stop 115 points (1.15 USC), breakeven at +25 to entry+5, spread guard 48 with an adaptive floor, two immediate shots and up to ten positions, basket quick-bank at +0.90 USC, cooldowns 10/20 seconds and 80 trades a day. Stated plainly for the record: the 515-day out-of-sample backtest showed every M1-family configuration losing to the spread, while the M15 family (books 2 and 3, unchanged) is the one that measured positive. This book is therefore deployed on the operator's order and watched against a 30-trade checkpoint; no profitability is claimed."
+    "status": "OPERATOR ORDER — M5 AGGRESSION, OUT-OF-SAMPLE POSITIVE ON 515 DAYS",
+    "evidence": "Deployed 2026-12-09 on the operator's aggression order with the operator's own numbers: stop 500 points (5.00 USC), target 1600 points (16.00 USC), breakeven locked at +49 points once floating +50, body 0.30, no slope gate, up to eight 0.01-lot positions and a 40-trade day cap. The replay of this exact configuration on 515 days of real HFM history (100000 M5 candles): 14233 trades (39 a day), net +2469.06 USC, out-of-sample half +1383.44 USC, profit factor 1.18, win rate 79.9% — the ~80% win rate comes from the tight breakeven lock, and it is the fastest-surviving configuration of the sweep. The AI brain is advisory (logged and shown, not executing) because the surviving backtest ran without a model. No configuration guarantees a profit and none is claimed; this book is deployed on the operator's order to be watched, with the 25% equity floor behind it."
   }
 }
