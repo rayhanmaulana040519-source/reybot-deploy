@@ -1,0 +1,24 @@
+# REYBOT — the MT5 bot: our fail-closed adapter, talking to the terminal that
+# runs in the gmag11/metatrader5_vnc container over RPyC (port 8001).
+#
+# It is a separate, small Linux image on purpose: the terminal lives in its own
+# container (Wine + VNC), and this one only speaks to it, so a terminal restart
+# never takes the adapter's state with it and no order path is duplicated.
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    MT5_POLICY_PATH=/app/config/risk_policy_cent_xau.json \
+    REYBOT_STATE_DIR=/app/state \
+    MT5_RPYC_HOST=mt5 \
+    MT5_RPYC_PORT=8001
+
+RUN pip install --no-cache-dir mt5linux==0.1.9
+
+WORKDIR /app
+COPY config/ /app/config/
+COPY src/ /app/src/
+
+RUN mkdir -p /app/state && chmod +x /app/src/execution/mt5_bot_entry.sh
+
+# fail-closed: an order leaves only when MT5_LIVE_ARMED is exactly "true"
+ENTRYPOINT ["/app/src/execution/mt5_bot_entry.sh"]

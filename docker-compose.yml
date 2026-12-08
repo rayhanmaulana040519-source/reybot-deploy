@@ -35,34 +35,59 @@ services:
         max-size: "5m"
         max-file: "3"
 
-  # MetaTrader 5 bridge for the HFM cent account (XAUUSDc). It is behind the
-  # "mt5" profile so a plain `docker compose up -d` never starts it:
+  # MetaTrader 5 for the HFM cent account (XAUUSDc), behind the "mt5" profile so
+  # a plain `docker compose up -d` never starts it:
   #
   #   docker compose --profile mt5 up -d --build
   #
-  # Fail-closed: no order leaves unless MT5_LIVE_ARMED is exactly "true" in .env
-  # and every guard in config/risk_policy_cent_xau.json passes.
+  # The terminal runs in the upstream VNC image, which is the part that was not
+  # reproducible here (Wine + X + terminal64.exe). Our own bot container attaches
+  # to it over RPyC on 8001 and keeps every guard: one 0.01 lot position, spread
+  # 40 points, stop 150-200, breakeven +80, trailing, time stop, 180 USC daily
+  # cap. No order leaves unless MT5_LIVE_ARMED is exactly "true".
   mt5:
+    profiles: ["mt5"]
+    image: gmag11/metatrader5_vnc
+    container_name: reybot-mt5
+    restart: unless-stopped
+    environment:
+      CUSTOM_USER: ${VNC_USER:-reybot}
+      PASSWORD: ${VNC_PASSWORD:-changeme}
+      MT5_CMD_OPTIONS: ${MT5_CMD_OPTIONS:-}
+    ports:
+      - "127.0.0.1:3001:3000"
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - mt5-config:/config
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  mt5-bot:
     profiles: ["mt5"]
     build:
       context: .
-      dockerfile: src/execution/Dockerfile.mt5
-    image: reybot-mt5:production
-    container_name: reybot-mt5
+      dockerfile: src/execution/Dockerfile.bot
+    image: reybot-mt5-bot:production
+    container_name: reybot-mt5-bot
     restart: unless-stopped
+    depends_on:
+      - mt5
     env_file:
       - .env
     environment:
       REYBOT_STATE_DIR: /app/state
       MT5_POLICY_PATH: /app/config/risk_policy_cent_xau.json
+      MT5_RPYC_HOST: mt5
+      MT5_RPYC_PORT: "8001"
       MT5_SYMBOL: XAUUSDc
       ACCOUNT_CURRENCY: USC
       MT5_LIVE_ARMED: "false"
       MT5_POLL_SECONDS: "10"
-      VNC_PASSWORD: ${VNC_PASSWORD:-}
-    ports:
-      - "127.0.0.1:5900:5900"
-      - "127.0.0.1:6080:6080"
     volumes:
       - reybot-state:/app/state
     security_opt:
@@ -75,3 +100,4 @@ services:
 
 volumes:
   reybot-state:
+  mt5-config:

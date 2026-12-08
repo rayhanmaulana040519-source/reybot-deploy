@@ -22,10 +22,34 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-try:  # the official package only exists inside the Wine container
+try:  # the official package exists inside the Wine container
     import MetaTrader5 as mt5  # type: ignore
-except Exception:  # pragma: no cover - imported on the VPS image
+except Exception:  # pragma: no cover - the VPS image
     mt5 = None
+
+# When the terminal runs in its own container, this process reaches it over
+# RPyC (mt5linux) instead of importing the Windows package. MT5_RPYC_HOST set
+# to anything non-empty selects that path.
+RPYC_HOST = os.environ.get("MT5_RPYC_HOST", "").strip()
+RPYC_PORT = int(os.environ.get("MT5_RPYC_PORT", "8001") or 8001)
+RPYC_MODE = bool(RPYC_HOST)
+
+
+def load_mt5() -> object | None:
+    """Return a MetaTrader5-shaped client: local package, or the remote one."""
+    if mt5 is not None:
+        return mt5
+    if not RPYC_MODE:
+        return None
+    try:
+        from mt5linux import MetaTrader5 as RemoteMT5  # type: ignore
+
+        return RemoteMT5(host=RPYC_HOST, port=RPYC_PORT)
+    except Exception:
+        return None
+
+
+MT5 = load_mt5()
 
 POLICY_PATH = Path(os.environ.get("MT5_POLICY_PATH", "config/risk_policy_cent_xau.json"))
 STATE_DIR = Path(os.environ.get("REYBOT_STATE_DIR", "state"))
@@ -198,7 +222,7 @@ class Guard:
     @staticmethod
     def evaluate(policy: Policy, store: Store, info: Any, tick: Any, equity: float) -> list[str]:
         reasons: list[str] = []
-        if mt5 is None:
+        if MT5 is None:
             return ["MT5_PACKAGE_MISSING"]
         if info is None or tick is None:
             return ["NO_TICK"]
@@ -209,7 +233,7 @@ class Guard:
         spread_points = float(tick.ask - tick.bid) / float(info.point)
         if spread_points > policy.max_spread_points:
             reasons.append("SPREAD_TOO_WIDE")
-        if len(mt5.positions_get(symbol=policy.symbol) or []) >= policy.max_positions:
+        if len(MT5.positions_get(symbol=policy.symbol) or []) >= policy.max_positions:
             reasons.append("POSITION_LIMIT")
         if int(store.data.get("trades_today", 0)) >= policy.max_trades_per_day:
             reasons.append("DAILY_TRADE_LIMIT")
@@ -228,24 +252,31 @@ def init_mt5() -> bool:
     password = env_value("MT5_PASSWORD")
     server = env_value("MT5_SERVER")
     path = env_value("MT5_TERMINAL_PATH") or None
-    if mt5 is None:
-        log("er", "MetaTrader5 package is not installed in this image")
+    if MT5 is None:
+        log("er", "MetaTrader5 client is not available (no package, no RPyC)")
         return False
-    if not (login and password and server):
-        log("wa", "MT5_LOGIN / MT5_PASSWORD / MT5_SERVER are not set — adapter stays idle")
-        return False
-    kwargs: dict[str, Any] = {"login": int(login), "password": password, "server": server}
-    if path:
-        kwargs["path"] = path
-    if not mt5.initialize(**kwargs):
-        log("er", f"initialize failed — {mt5.last_error()}")
-        return False
-    info = mt5.symbol_info(SYMBOL)
+    if RPYC_MODE:
+        # the terminal in its own container is already logged in; this only
+        # attaches to it, so no credential is sent over the wire twice
+        if not MT5.initialize():
+            log("er", f"initialize failed — {MT5.last_error()}")
+            return False
+    else:
+        if not (login and password and server):
+            log("wa", "MT5_LOGIN / MT5_PASSWORD / MT5_SERVER are not set — adapter stays idle")
+            return False
+        kwargs: dict[str, Any] = {"login": int(login), "password": password, "server": server}
+        if path:
+            kwargs["path"] = path
+        if not MT5.initialize(**kwargs):
+            log("er", f"initialize failed — {MT5.last_error()}")
+            return False
+    info = MT5.symbol_info(SYMBOL)
     if info is None:
         log("er", f"symbol {SYMBOL} is unknown on this server")
         return False
     if not info.visible:
-        mt5.symbol_select(SYMBOL, True)
+        MT5.symbol_select(SYMBOL, True)
     log("ok", f"connected · {SYMBOL} · digits {info.digits} · point {info.point}")
     return True
 
@@ -270,13 +301,13 @@ def send_telegram(text: str) -> None:
 
 
 def account_snapshot(policy: Policy) -> dict[str, Any]:
-    acc = mt5.account_info()
+    acc = MT5.account_info()
     if acc is None:
         return {"available": False}
     equity = float(acc.equity)
-    positions = mt5.positions_get(symbol=policy.symbol) or []
-    info = mt5.symbol_info(policy.symbol)
-    tick = mt5.symbol_info_tick(policy.symbol)
+    positions = MT5.positions_get(symbol=policy.symbol) or []
+    info = MT5.symbol_info(policy.symbol)
+    tick = MT5.symbol_info_tick(policy.symbol)
     spread_points = 0.0
     if info and tick:
         spread_points = (float(tick.ask) - float(tick.bid)) / float(info.point)
@@ -312,9 +343,9 @@ def account_snapshot(policy: Policy) -> dict[str, Any]:
 
 def manage_open(policy: Policy, store: Store) -> None:
     """Breakeven at +80 points, then a trailing stop; a time stop at the limit."""
-    positions = mt5.positions_get(symbol=policy.symbol) or []
-    info = mt5.symbol_info(policy.symbol)
-    tick = mt5.symbol_info_tick(policy.symbol)
+    positions = MT5.positions_get(symbol=policy.symbol) or []
+    info = MT5.symbol_info(policy.symbol)
+    tick = MT5.symbol_info_tick(policy.symbol)
     if not info or not tick:
         return
     point = float(info.point)
@@ -335,15 +366,15 @@ def manage_open(policy: Policy, store: Store) -> None:
                 new_sl = trail
         if new_sl != sl:
             req = {
-                "action": mt5.TRADE_ACTION_SLTP,
+                "action": MT5.TRADE_ACTION_SLTP,
                 "symbol": policy.symbol,
                 "position": int(p.ticket),
                 "sl": round(new_sl, int(info.digits)),
                 "tp": float(p.tp),
                 "magic": MAGIC,
             }
-            res = mt5.order_send(req)
-            if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
+            res = MT5.order_send(req)
+            if res is None or res.retcode != MT5.TRADE_RETCODE_DONE:
                 log("wa", f"SL move refused on {p.ticket} — {getattr(res, 'retcode', 'none')}")
         opened = float(getattr(p, "time", 0) or 0)
         if opened and (time.time() - opened) >= policy.hold_limit:
@@ -351,25 +382,25 @@ def manage_open(policy: Policy, store: Store) -> None:
 
 
 def close_position(policy: Policy, position: Any, reason: str, store: Store) -> None:
-    info = mt5.symbol_info(policy.symbol)
-    tick = mt5.symbol_info_tick(policy.symbol)
+    info = MT5.symbol_info(policy.symbol)
+    tick = MT5.symbol_info_tick(policy.symbol)
     if not info or not tick:
         return
     is_buy = position.type == 0
     req = {
-        "action": mt5.TRADE_ACTION_DEAL,
+        "action": MT5.TRADE_ACTION_DEAL,
         "symbol": policy.symbol,
         "position": int(position.ticket),
         "volume": float(position.volume),
-        "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY,
+        "type": MT5.ORDER_TYPE_SELL if is_buy else MT5.ORDER_TYPE_BUY,
         "price": float(tick.bid if is_buy else tick.ask),
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
         "magic": MAGIC,
         "comment": f"reybot {reason}"[:31],
-        "type_filling": mt5.ORDER_FILLING_IOC,
+        "type_filling": MT5.ORDER_FILLING_IOC,
     }
-    res = mt5.order_send(req)
-    if res is not None and res.retcode == mt5.TRADE_RETCODE_DONE:
+    res = MT5.order_send(req)
+    if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
         log("ok", f"closed {position.ticket} — {reason}")
         send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {reason} · {float(position.profit):.2f} USC")
         if float(position.profit) < 0:
@@ -387,7 +418,7 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
 
 def momentum_signal(policy: Policy) -> str | None:
     """A 1m breakout of the last 20 closes with a rising ATR, or None."""
-    rates = mt5.copy_rates_from_pos(policy.symbol, mt5.TIMEFRAME_M1, 0, 40)
+    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 40)
     if rates is None or len(rates) < 25:
         return None
     highs = [float(r["high"]) for r in rates]
@@ -397,7 +428,7 @@ def momentum_signal(policy: Policy) -> str | None:
     prior_high = max(highs[-21:-1])
     prior_low = min(lows[-21:-1])
     atr = sum(highs[i] - lows[i] for i in range(-14, 0)) / 14.0
-    info = mt5.symbol_info(policy.symbol)
+    info = MT5.symbol_info(policy.symbol)
     if not info or atr / float(info.point) < float(policy.raw.get("strategy", {}).get("min_atr_points", 25)):
         return None
     if last > prior_high:
@@ -408,8 +439,8 @@ def momentum_signal(policy: Policy) -> str | None:
 
 
 def open_order(policy: Policy, side: str, store: Store) -> None:
-    info = mt5.symbol_info(policy.symbol)
-    tick = mt5.symbol_info_tick(policy.symbol)
+    info = MT5.symbol_info(policy.symbol)
+    tick = MT5.symbol_info_tick(policy.symbol)
     if not info or not tick:
         return
     point = float(info.point)
@@ -419,20 +450,20 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
     sl = price - stop_points * point if is_buy else price + stop_points * point
     tp = price + (stop_points * 2) * point if is_buy else price - (stop_points * 2) * point
     req = {
-        "action": mt5.TRADE_ACTION_DEAL,
+        "action": MT5.TRADE_ACTION_DEAL,
         "symbol": policy.symbol,
         "volume": policy.lots,
-        "type": mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,
+        "type": MT5.ORDER_TYPE_BUY if is_buy else MT5.ORDER_TYPE_SELL,
         "price": price,
         "sl": round(sl, int(info.digits)),
         "tp": round(tp, int(info.digits)),
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
         "magic": MAGIC,
         "comment": "reybot xau scalp"[:31],
-        "type_filling": mt5.ORDER_FILLING_IOC,
+        "type_filling": MT5.ORDER_FILLING_IOC,
     }
-    res = mt5.order_send(req)
-    if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
+    res = MT5.order_send(req)
+    if res is None or res.retcode != MT5.TRADE_RETCODE_DONE:
         log("er", f"order refused — retcode {getattr(res, 'retcode', 'none')}")
         return
     store.data["trades_today"] = int(store.data.get("trades_today", 0)) + 1
@@ -472,8 +503,8 @@ def main() -> int:
                 continue
             store.roll_day(snap["equity"])
             store.data["equity"] = snap["equity"]
-            info = mt5.symbol_info(policy.symbol)
-            tick = mt5.symbol_info_tick(policy.symbol)
+            info = MT5.symbol_info(policy.symbol)
+            tick = MT5.symbol_info_tick(policy.symbol)
             reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
             if reasons:
                 store.data["last_error"] = ",".join(reasons)
@@ -481,7 +512,7 @@ def main() -> int:
             else:
                 store.data["last_error"] = ""
                 manage_open(policy, store)
-                if not (mt5.positions_get(symbol=policy.symbol) or []):
+                if not (MT5.positions_get(symbol=policy.symbol) or []):
                     side = momentum_signal(policy)
                     if side and armed:
                         open_order(policy, side, store)
