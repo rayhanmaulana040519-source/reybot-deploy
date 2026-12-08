@@ -28,7 +28,7 @@ from mt5_grid_search import load, stats  # noqa: E402
 OUT = ROOT / "config" / "mt5_grid_aggr.json"
 
 M5_TPS = [800, 1200, 1600]
-M5_SLS = [500, 800]
+M5_SLS = [500]
 M5_BES = [25, 50]
 M5_BODIES = [0.30, 0.50]
 M5_SLOPES = [0, 50]
