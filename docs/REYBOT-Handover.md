@@ -270,8 +270,33 @@ The implementation plan, data catalog, risk policy, and acceptance matrix now ex
   while this image installs the generic MetaQuotes terminal, whose server list has
   no HFM entry. The Cent account is not a separate server: same server, `c`
   suffix on the symbols (`XAUUSDc`), currency USC.
-- What is left: MT5 needs a real Windows host — a Windows VPS/RDP box running
-  `terminal64.exe` beside the same `src/execution/mt5_adapter.py` (or a
-  broker-side bridge). Wine on this Linux VPS cannot host it, and no further
-  flag on this side changes the verdict. Until then the paper runtime keeps
-  running, `/api/mt5/state` stays `available:false`, and no live order exists.
+- What was left was a real Windows host, and that is what runs now: `winmt5`
+  in `docker-compose.yml` (dockurr/windows, Windows 10 LTSC on QEMU/KVM, 2 GB,
+  2 cores, 24 GB disk) holds the terminal, Python 3.11 with numpy 1.26.4 and
+  MetaTrader5 5.0.45, and `src/execution/mt5_adapter.py` unchanged. The
+  account turned out to be on `HFMarketsGlobal-Live19` (found by asking each
+  HFM server in turn; every other one answers "Invalid account"): the adapter
+  logs `connected · XAUUSDc · digits 2 · point 0.01`, `trade_expert` is true.
+- How the guest is driven: `/oem` (this repo's `src/execution/windows`) runs
+  `install.bat` once at the end of the unattended install, which installs
+  OpenSSH and this repo's public key, so the host reaches the guest as
+  `ssh -i ~/.ssh/mt5vm -p 2222 Docker@127.0.0.1`. Everything else is installed
+  over that shell by `install-mt5.ps1`; the scheduled task `REYBOT MT5` runs
+  `run-mt5.ps1` at every logon and keeps one adapter process alive. The guest
+  writes its state to the shared folder by UNC path (`\\host.lan\Data`), which is
+  `./state/mt5-share` here, and the browser terminal reads it through
+  `MT5_STATE_PATH` — `/api/mt5/state` answers `available:true` with the guest's
+  book. The Windows desktop is at `http://127.0.0.1:8006`, RDP at `:3389`
+  (user `Docker`, password `admin`).
+- Two limits that are not code. MT5 answers `tick.time` in broker server time
+  (GMT+2), so a guest clock that is off turns every tick into `STALE_TICK`:
+  Windows came up at UTC-8 and 8 hours fast, which `Set-Date` and `tzutil` had
+  to fix. And the LTSC evaluation image is unlicensed ("grace time expired" —
+  `slmgr /rearm` has two left), so Windows shuts itself down now and then; the
+  VM restarts (`restart: unless-stopped`) and the adapter comes back at logon,
+  which is not good enough for live trading. A Windows licence is what makes this
+  a 24/7 host.
+- Still not armed, and cannot be yet: the account holds `balance 0.0 USC` and
+  `trade_allowed` is false, so no order would be accepted; `MT5_LIVE_ARMED`
+  stays `false` in `run-mt5.ps1` until the operator funds the account and arms
+  it. Nothing has been traded.

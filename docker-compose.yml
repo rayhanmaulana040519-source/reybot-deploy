@@ -147,6 +147,9 @@ services:
       - ./state/winmt5:/storage
       - ./state/mt5-share:/shared
       - ./src/execution/windows:/oem
+    # unactivated Windows shuts itself down after a while, and the guest is where
+    # the terminal lives, so the VM is brought back up by itself
+    restart: unless-stopped
     stop_grace_period: 2m
     logging:
       driver: json-file
