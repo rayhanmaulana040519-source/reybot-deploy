@@ -1316,6 +1316,52 @@ def run_grid_cycle(policy: Policy, store: Store, armed: bool,
     store.save()
 
 
+def scalper_entry(policy: Policy, store: Store, tick: Any, armed: bool) -> None:
+    """XAU SafeScalper v1.30, the operator's own MQL5 design ported one to one:
+    EMA(8)/EMA(21) trend agreement, a solid last M1 candle (range >= 50 points,
+    body >= 45%), RSI(7) inside 52-72 for a BUY and 28-48 for a SELL, hard stop
+    110 points, quick target 65 points, breakeven at +35 locking entry+8."""
+    cfg = policy.strategy_cfg
+    info = MT5.symbol_info(policy.symbol)
+    if info is None:
+        return
+    point = float(info.point)
+    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 60)
+    if rates is None or len(rates) < 25:
+        return
+    closed = list(rates)[:-1]
+    closes = [float(r["close"]) for r in closed]
+    ema_fast = ema(closes, int(cfg.get("ema_fast", 8)))[-1]
+    ema_slow = ema(closes, int(cfg.get("ema_slow", 21)))[-1]
+    rsi_now = rsi_of(closes, int(cfg.get("rsi_period", 7)))
+    last = closed[-1]
+    open1, close1 = float(last["open"]), float(last["close"])
+    high1, low1 = float(last["high"]), float(last["low"])
+    range1 = high1 - low1
+    body1 = abs(close1 - open1)
+    if range1 < float(cfg.get("min_candle_range_points", 50)) * point \
+            or body1 < range1 * float(cfg.get("min_body_ratio", 0.45)):
+        return
+    side = None
+    if ema_fast > ema_slow and close1 > open1 and close1 > ema_fast \
+            and 52.0 < rsi_now < 72.0:
+        side = "BUY"
+    elif ema_fast < ema_slow and close1 < open1 and close1 < ema_fast \
+            and 28.0 < rsi_now < 48.0:
+        side = "SELL"
+    if side and armed:
+        open_order(policy, side, store, {
+            "side": side, "reason": "SAFESCALPER",
+            "quality": {"path": "SAFESCALP", "body_ratio": round(body1 / range1, 2),
+                        "rsi": round(rsi_now, 1)},
+        })
+
+
+def scalper_positions(policy: Policy) -> list[Any]:
+    return [p for p in MT5.positions_get(symbol=policy.symbol) or []
+            if int(getattr(p, "magic", 0) or 0) == policy.magic]
+
+
 def boot_book(policy: Policy, store: Store, armed: bool) -> None:
     global LOG_TAG
     LOG_TAG = policy.symbol
@@ -1352,6 +1398,21 @@ def boot_book(policy: Policy, store: Store, armed: bool) -> None:
                   f"{gd.get('min_free_margin_pct', 300)}% · DD cut {gd.get('max_drawdown_pct', 20)}% "
                   f"+ cooldown {gd.get('drawdown_cooldown_seconds', 2700)}s · lot ladder "
                   f"+0.01 per {ladder.get('balance_step_for_lot', 40)}% (cap {ladder.get('max_lot_per_order', 0.05)})")
+        return
+    if policy.strategy_mode == "SAFESCALPER":
+        st = policy.strategy_cfg
+        gd = policy.raw.get("guards", {})
+        log("ok", f"mode · {st.get('version', 'XAU SafeScalper v1.30')} · magic {policy.magic} · "
+                  f"max {policy.max_positions} position(s) x {policy.lots} lot")
+        log("ok", f"entry · M1 EMA{st.get('ema_fast', 8)}/EMA{st.get('ema_slow', 21)} · RSI{st.get('rsi_period', 7)} "
+                  f"BUY {st.get('rsi_buy_min', 52)}-{st.get('rsi_buy_max', 72)} · "
+                  f"SELL {st.get('rsi_sell_min', 28)}-{st.get('rsi_sell_max', 48)} · "
+                  f"candle range >= {st.get('min_candle_range_points', 50)} pts · body >= {st.get('min_body_ratio', 0.45)}")
+        log("ok", f"per trade · SL {gd.get('hard_stop_points', {}).get('min', 110)} pts · "
+                  f"TP {gd.get('take_profit_points', {}).get('min', 65)} pts · "
+                  f"BE +{policy.breakeven_points:.0f} -> entry+{policy.breakeven_offset:.0f} · "
+                  f"spread <= {gd.get('max_spread_points', 52)} · cooldown {policy.entry_cooldown_seconds}s · "
+                  f"daily cap {policy.daily_loss_cap:.0f} USC")
         return
     log("ok", f"risk · stop {policy.stop_points[0]:.0f}-{policy.stop_points[1]:.0f} pts · "
               f"tp {policy.take_profit_range[0]:.0f}-{policy.take_profit_range[1]:.0f} pts · "
@@ -1461,6 +1522,20 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
         tick = MT5.symbol_info_tick(policy.symbol)
         if policy.strategy_mode == "GRID_BASKET":
             run_grid_cycle(policy, store, armed, snap, info, tick)
+            store.save()
+            return
+        if policy.strategy_mode == "SAFESCALPER":
+            if "DAILY_LOSS_CAP" in reasons:
+                log("wa", "daily loss cap reached — closing this book's positions and stopping for the day")
+                for position in scalper_positions(policy):
+                    close_position(policy, position, "DAILY_CAP", store)
+                store.save()
+                return
+            # breakeven-only management: the scalper policy disables trailing
+            # and the time stop, so manage_open here is the BE snap alone
+            manage_open(policy, store)
+            if armed:
+                scalper_entry(policy, store, tick, armed)
             store.save()
             return
         reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
