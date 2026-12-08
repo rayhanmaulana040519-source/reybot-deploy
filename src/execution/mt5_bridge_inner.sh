@@ -9,4 +9,5 @@ while [ "$i" -lt 180 ]; do
   i=$((i + 1))
   sleep 5
 done
-exec wine /opt/py311/python.exe -m mt5linux --host 0.0.0.0 -p 8002 -w /opt/py311/python.exe
+# mt5linux wants the Wine interpreter as its last positional argument
+exec wine /opt/py311/python.exe -m mt5linux --host 0.0.0.0 -p 8002 python.exe
