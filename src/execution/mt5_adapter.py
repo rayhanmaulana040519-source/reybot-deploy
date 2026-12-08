@@ -257,8 +257,11 @@ def init_mt5() -> bool:
         return False
     if RPYC_MODE:
         # the terminal in its own container is already logged in; this only
-        # attaches to it, so no credential is sent over the wire twice
-        if not MT5.initialize():
+        # attaches to it. The path is passed because the package looks the
+        # terminal up in the registry of the user that installed it, which is
+        # not the user this bridge runs as.
+        term = env_value("MT5_TERMINAL_PATH") or r"C:\Program Files\MetaTrader 5\terminal64.exe"
+        if not MT5.initialize(path=term):
             log("er", f"initialize failed — {MT5.last_error()}")
             return False
     else:
