@@ -9,6 +9,7 @@ while [ "$i" -lt 180 ]; do
   i=$((i + 1))
   sleep 5
 done
-# mt5linux spawns `wine <python> server.py` itself, so the positional argument
-# is the interpreter's Linux path inside the prefix, not a Windows path
-exec wine /opt/py311/python.exe -m mt5linux --host 0.0.0.0 -p 8002 /opt/py311/python.exe
+# The server runs on the container's Linux python and spawns the Wine
+# interpreter itself (`wine <python> server.py`). Running it under the Windows
+# python instead made it look for a `wine` binary inside Wine.
+exec python3 -m mt5linux --host 0.0.0.0 -p 8002 /opt/py311/python.exe
