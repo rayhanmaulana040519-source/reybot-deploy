@@ -239,6 +239,16 @@ class Policy:
         return float(self.raw.get("objective", {}).get("rebuild_body_ratio", 0.5))
 
     @property
+    def entry_timeframe(self) -> str:
+        """The chart the predictor reads: "1m" (the original aggressive
+        per-candle book) or "15m" (the promoted wide-target family)."""
+        return str(self.raw.get("strategy", {}).get("entry_timeframe", "1m"))
+
+    @property
+    def candle_decision_timeframe(self) -> int:
+        return MT5.TIMEFRAME_M15 if self.entry_timeframe == "15m" else MT5.TIMEFRAME_M1
+
+    @property
     def adaptive_spread_buffer(self) -> float:
         """Entries need a spread within this much of the session's tightest."""
         return float(self.raw.get("guards", {}).get("adaptive_spread_buffer_points", 6))
@@ -597,10 +607,28 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
 
 
 def candle_decision(policy: Policy) -> dict[str, Any]:
-    """The per-candle trigger's answer for the M1 candle now opening.
-
-    M1 is read for the candle direction, quality and RSI, M5 only for its fast
-    EMA; forty-odd closed candles of each are enough for every rule."""
+    """The predictor's answer for the candle now opening, on the entry
+    timeframe. On M15 the trigger reads the last closed M15 candle against the
+    EMA9 of M75 — five aggregated M15 candles — which is the series the
+    promoted grid family was scored on."""
+    if policy.entry_timeframe == "15m":
+        rows = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M15, 0, 260)
+        info = MT5.symbol_info(policy.symbol)
+        if rows is None or len(rows) < 100 or info is None:
+            return {"side": None, "reason": "NO_RATES", "quality": {}}
+        closed = list(rows[:-1])
+        buckets = []
+        for start in range(0, len(closed) - 4, 5):
+            chunk = closed[start:start + 5]
+            buckets.append({"open": chunk[0]["open"], "high": max(c["high"] for c in chunk),
+                            "low": min(c["low"] for c in chunk), "close": chunk[-1]["close"]})
+        forming_start = (len(closed) // 5) * 5
+        if forming_start < len(closed):
+            chunk = closed[forming_start:]
+            buckets.append({"open": chunk[0]["open"], "high": max(c["high"] for c in chunk),
+                            "low": min(c["low"] for c in chunk), "close": chunk[-1]["close"]})
+        return predict(list(rows[-46:]), buckets, float(info.point),
+                       policy.strategy_cfg, policy.pyramid_cfg)
     m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 50)
     m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 40)
     info = MT5.symbol_info(policy.symbol)
@@ -1091,11 +1119,12 @@ def main() -> int:
                           f"atr {quality.get('atr_points', 0):.0f} pts · "
                           f"{len(book)}/{policy.max_positions} in book · "
                           f"streak {wins}/{policy.target_streak}{ai_tag}")
-            # the smart candle-flip exit: the last closed M1 candle
-            # swallowing the one before it against the book's side takes
-            # the minus and thin positions out early, before the hard stop
+            # the smart candle-flip exit: the last closed entry-timeframe
+            # candle swallowing the one before it against the book's side
+            # takes the minus and thin positions out early, before the stop
             if armed and book and policy.candle_flip_exit:
-                m1_flip = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 5)
+                flip_tf = policy.candle_decision_timeframe
+                m1_flip = MT5.copy_rates_from_pos(policy.symbol, flip_tf, 0, 5)
                 if m1_flip is not None and len(m1_flip) >= 3 \
                         and opposite_engulfing(list(m1_flip), book[0]["side"]):
                     thin = [p for p in MT5.positions_get(symbol=policy.symbol) or []
@@ -1120,7 +1149,7 @@ def main() -> int:
                     for position in MT5.positions_get(symbol=policy.symbol) or []:
                         close_position(policy, position, "BASKET_BANK", store)
                     book = open_book(policy)
-                elif ai_action == "CLOSE_ALL" and ai_conf >= 60:
+                elif ai_action == "CLOSE_ALL" and ai_conf >= 60 and not passive_brain:
                     log("ok", f"AI close-all — {ai.get('reason', '')}")
                     for position in MT5.positions_get(symbol=policy.symbol) or []:
                         close_position(policy, position, "AI_CLOSE_ALL", store)
@@ -1169,8 +1198,15 @@ def main() -> int:
             book_busy = len(unprotected) >= policy.max_unprotected_positions
             needs_protection = len(book) >= 2 and bool(unprotected)
             streak = int(store.data.get("sl_streak") or 0)
+            # on the promoted M15 book the AI is advisory: the backtest that
+            # survived out-of-sample ran with no model in the loop, so the
+            # deterministic trigger decides and the brain only speaks
+            passive_brain = policy.entry_timeframe != "1m"
+            if passive_brain:
+                ai_side = None
+                ai_add = False
             prefer = ("BUY" if str(store.data.get("sl_streak_side") or "") == "SELL" else "SELL") \
-                if streak >= 2 else ""
+                if streak >= 2 and not passive_brain else ""
             if book_busy or needs_protection:
                 why = f"{len(unprotected)} unprotected (max {policy.max_unprotected_positions})" \
                     if book_busy else "positions 3+ wait until the first two sit at breakeven"
@@ -1206,7 +1242,7 @@ def main() -> int:
                         if allowed:
                             store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
                             open_order(policy, side, store, decision, pyramid=True)
-                        elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                        elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
                             log("ok", f"pyramid held on {side} — {why}")
                     # an AI HOLD, or an action the book cannot take, is a wait
                 else:
@@ -1218,7 +1254,7 @@ def main() -> int:
                     strong = bool(decision["side"]) and (
                         quality.get("path") == "BOUNCE"
                         or float(quality.get("body_ratio") or 0) >= policy.rebuild_body_ratio)
-                    if wins == 0 and not strong:
+                    if wins == 0 and not strong and not passive_brain:
                         if store.data.get("logged_book") != "REBUILD":
                             store.data["logged_book"] = "REBUILD"
                             log("wa", f"rebuild mode — streak broken · waiting for a bounce or a body "
@@ -1239,7 +1275,7 @@ def main() -> int:
                         if allowed:
                             store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
                             open_order(policy, side, store, decision, pyramid=True)
-                        elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                        elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
                             log("ok", f"pyramid held on {side} — {why}")
             store.save()
         except Exception as exc:  # keep the loop alive, keep the reason visible
