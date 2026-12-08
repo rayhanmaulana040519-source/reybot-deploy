@@ -214,11 +214,34 @@ class Store:
 
     def roll_day(self, equity: float) -> None:
         day = now_utc().strftime("%Y-%m-%d")
-        if self.data.get("day") != day:
+        fresh = self.data.get("day") != day
+        if fresh:
             self.data["day"] = day
-            self.data["day_start_equity"] = float(equity)
             self.data["trades_today"] = 0
             self.data["halted"] = ""
+        # a day can roll while the account is still unfunded, which leaves that
+        # day's opening equity at 0 and makes the daily loss cap unusable; the
+        # first funded reading becomes the day's opening equity then
+        if fresh or float(self.data.get("day_start_equity") or 0) <= 0 < float(equity):
+            self.data["day_start_equity"] = float(equity)
+
+
+# The last tick's stamp and when it was seen. MT5 answers `tick.time` in broker
+# server time, which is hours away from UTC, so comparing it with the wall clock
+# called every live tick stale; a stamp that stops moving is stale for real.
+LAST_TICK: dict[str, float] = {"stamp": 0.0, "seen": 0.0}
+
+
+def tick_is_stale(policy: "Policy", tick: Any) -> bool:
+    stamp = float(getattr(tick, "time", 0) or 0)
+    if not stamp:
+        return True
+    now = time.time()
+    if stamp != LAST_TICK["stamp"]:
+        LAST_TICK["stamp"] = stamp
+        LAST_TICK["seen"] = now
+        return False
+    return bool(LAST_TICK["seen"]) and (now - LAST_TICK["seen"]) > policy.stale_tick_seconds
 
 
 class Guard:
@@ -233,7 +256,7 @@ class Guard:
             return ["NO_TICK"]
         if store.data.get("halted"):
             reasons.append(store.data["halted"])
-        if float(tick.time or 0) and (now_utc().timestamp() - float(tick.time)) > policy.stale_tick_seconds:
+        if tick_is_stale(policy, tick):
             reasons.append("STALE_TICK")
         spread_points = float(tick.ask - tick.bid) / float(info.point)
         if spread_points > policy.max_spread_points:
@@ -450,6 +473,12 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
     info = MT5.symbol_info(policy.symbol)
     tick = MT5.symbol_info_tick(policy.symbol)
     if not info or not tick:
+        return
+    # fail closed: an unfunded or restricted account answers trade_allowed false,
+    # and the server would refuse the order anyway
+    account = MT5.account_info()
+    if account is None or not bool(account.trade_allowed):
+        log("wa", "account does not allow trading — no order sent")
         return
     point = float(info.point)
     stop_points = min(max(policy.stop_points[0], 150.0), policy.stop_points[1])
