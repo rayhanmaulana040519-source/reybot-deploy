@@ -47,7 +47,10 @@ services:
   # cap. No order leaves unless MT5_LIVE_ARMED is exactly "true".
   mt5:
     profiles: ["mt5"]
-    image: gmag11/metatrader5_vnc
+    build:
+      context: .
+      dockerfile: src/execution/Dockerfile.mt5vnc
+    image: reybot-mt5-vnc:production
     container_name: reybot-mt5
     restart: unless-stopped
     environment:

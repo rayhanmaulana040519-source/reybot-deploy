@@ -1,0 +1,13 @@
+# REYBOT — the MT5 terminal, on top of the upstream VNC image.
+#
+# The upstream image installs the newest `mt5linux` on its Linux side, and that
+# release ships a file with an unterminated f-string, so its RPyC server dies at
+# import ("Failed to start the mt5linux server on port 8001"). Its own start
+# script only installs the package when it is missing, so pinning a working
+# release here — before that script runs — keeps the server alive.
+FROM gmag11/metatrader5_vnc
+
+RUN pip install --break-system-packages --no-cache-dir --no-deps --force-reinstall \
+      mt5linux==0.1.9 \
+    && pip install --break-system-packages --no-cache-dir rpyc plumbum numpy pyxdg \
+    && python3 -c "import mt5linux; print('mt5linux', getattr(mt5linux, '__version__', 'pinned'))"
