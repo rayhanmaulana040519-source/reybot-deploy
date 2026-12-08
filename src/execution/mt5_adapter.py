@@ -486,10 +486,20 @@ def main() -> int:
     armed = os.environ.get("MT5_LIVE_ARMED", "").strip().lower() == "true"
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
               f"live_armed={armed}")
-    if not init_mt5():
+    # The terminal may still be starting, or sitting on its login dialog. This
+    # retries instead of exiting: an exit would restart the container in a loop
+    # and bury the real reason in the log.
+    retry = int(os.environ.get("MT5_INIT_RETRY_SECONDS", "20") or 20)
+    announced = False
+    while not init_mt5():
         store.data["last_error"] = "MT5_NOT_CONNECTED"
         store.save()
-        return 0
+        if not announced:
+            log("wa", f"terminal not ready — retrying every {retry}s; log in on the VNC "
+                      f"desktop if it is waiting for an account")
+            announced = True
+        time.sleep(retry)
+    log("ok", "terminal attached")
     snap = account_snapshot(policy)
     if snap.get("available"):
         store.roll_day(snap["equity"])

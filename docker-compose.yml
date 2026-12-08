@@ -56,7 +56,10 @@ services:
     environment:
       CUSTOM_USER: ${VNC_USER:-reybot}
       PASSWORD: ${VNC_PASSWORD:-changeme}
-      MT5_CMD_OPTIONS: ${MT5_CMD_OPTIONS:-}
+      # the terminal logs itself in, so it stops sitting on the login dialog and
+      # registers the IPC pipe the bot attaches to. The values come from .env and
+      # stay inside this container's environment.
+      MT5_CMD_OPTIONS: /login:${MT5_LOGIN:-} /password:${MT5_PASSWORD:-} /server:${MT5_SERVER:-}
     ports:
       - "127.0.0.1:3001:3000"
       - "127.0.0.1:8002:8002"
@@ -91,6 +94,7 @@ services:
       ACCOUNT_CURRENCY: USC
       MT5_LIVE_ARMED: "false"
       MT5_POLL_SECONDS: "10"
+      MT5_INIT_RETRY_SECONDS: "20"
     volumes:
       - reybot-state:/app/state
     security_opt:
