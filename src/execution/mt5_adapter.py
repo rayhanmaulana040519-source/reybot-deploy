@@ -1520,6 +1520,8 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
             maybe_dump_history(policy, store)
         info = MT5.symbol_info(policy.symbol)
         tick = MT5.symbol_info_tick(policy.symbol)
+        reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
+        store.data["last_error"] = ",".join(reasons)
         if policy.strategy_mode == "GRID_BASKET":
             run_grid_cycle(policy, store, armed, snap, info, tick)
             store.save()
@@ -1538,8 +1540,6 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
                 scalper_entry(policy, store, tick, armed)
             store.save()
             return
-        reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
-        store.data["last_error"] = ",".join(reasons)
         # the open book is managed whatever the guard says: a breakeven
         # snap or a time stop that is due is due even with a wide spread
         manage_open(policy, store)
