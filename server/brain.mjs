@@ -124,17 +124,25 @@ export function startBrain(runtime, statePath, log) {
           return;
         }
       }
-      const text = String(answer.text || '').replace(/^[^{]*/, '').replace(/[^}]*$/, '');
-      const parsed = JSON.parse(text);
-      const action = String(parsed.action || 'HOLD').toUpperCase();
-      const reply = {
-        id: id,
-        ok: ACTIONS.has(action),
-        model_used: provider + ':' + (answer.model || ''),
-        action: ACTIONS.has(action) ? action : 'HOLD',
-        confidence: Math.max(0, Math.min(100, Number(parsed.confidence) || 0)),
-        reason: String(parsed.reason || '').slice(0, 160)
-      };
+      let reply = null;
+      try {
+        const text = String(answer.text || '').replace(/^[^{]*/, '').replace(/[^}]*$/, '');
+        const parsed = JSON.parse(text);
+        const action = String(parsed.action || '').toUpperCase();
+        reply = {
+          id: id,
+          ok: ACTIONS.has(action),
+          model_used: provider + ':' + (answer.model || ''),
+          action: ACTIONS.has(action) ? action : 'HOLD',
+          confidence: Math.max(0, Math.min(100, Number(parsed.confidence) || 0)),
+          reason: String(parsed.reason || '').slice(0, 160)
+        };
+      } catch (e) {
+        /* an empty or unparsable model answer is a fallback answer, never an
+           exception: the deterministic rules take this candle */
+        reply = { id: id, ok: false, model_used: provider + ':' + (answer.model || ''),
+          reason: 'MODEL_UNPARSABLE' };
+      }
       await writeReply(id, reply);
       log('candle ' + id + ' — ' + reply.model_used + ' · ' + reply.action +
         ' · conf ' + reply.confidence + ' · ' + reply.reason);

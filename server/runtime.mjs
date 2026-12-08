@@ -539,9 +539,12 @@ export class PaperRuntime {
         if (status === 429 || status === 503) {
           const after = Number(res.headers.get('retry-after'));
           this.model.cooldowns[env] = this.clock.nowMs() + (Number.isFinite(after) && after > 0 ? after * 1000 : 60000);
+          /* a cooled slot is not the end of the rotation: the next key takes
+             the candle, so one busy slot never blanks the brain */
+          continue;
         }
         this.model.lastReason = 'HTTP ' + status;
-        return { ok: false, reason: this.model.lastReason };
+        continue;
       }
       this.model.lastReason = 'NO_KEY_AVAILABLE';
       return { ok: false, reason: this.model.lastReason };

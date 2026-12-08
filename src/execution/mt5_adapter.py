@@ -751,12 +751,12 @@ def open_order(policy: Policy, side: str, store: Store,
               f"SL {stop_points:.0f} pts · TP {target_points:.0f} pts · "
               f"{ (decision or {}).get('reason', 'MANUAL') } · "
               f"body {quality.get('body_ratio', 0):.2f} · rsi {quality.get('rsi', 0):.0f} · "
-              f"m5 {quality.get('trend', '?')} · atr {quality.get('atr_points', 0):.0f} pts")
+              f"path {quality.get('path', '?')} · atr {quality.get('atr_points', 0):.0f} pts")
     send_telegram(
         f"<b>REYBOT · MT5 OPEN{' · PYRAMID' if pyramid else ''}</b>\n"
         f"{policy.symbol} · {side} {policy.lots} lot\n"
         f"entry {price:.2f} · SL {stop_points:.0f} pts · TP {target_points:.0f} pts\n"
-        f"{(decision or {}).get('reason', 'MANUAL')} · M5 {quality.get('trend', '?')}"
+        f"{(decision or {}).get('reason', 'MANUAL')} · path {quality.get('path', '?')}"
         + ai_note(store)
         + "\npaper of record: LIVE CENT ACCOUNT"
     )
