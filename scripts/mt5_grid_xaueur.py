@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "strategy"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import mt5_grid_m5 as m5mod  # noqa: E402
-from mt5_grid_search import load  # noqa: E402
+from mt5_grid_search import load, stats  # noqa: E402
 
 # the symbols grid's own dump for the EUR gold book
 DATA = Path("/root/reybot/state/mt5-share/m1-history-XAUEURc.json")
