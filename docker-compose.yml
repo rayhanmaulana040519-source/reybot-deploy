@@ -107,6 +107,49 @@ services:
         max-size: "5m"
         max-file: "3"
 
+  # A real Windows guest, because MT5 runs nowhere under Wine on this host: both
+  # the MetaQuotes installer and terminal64.exe stop on MT5's own anti-debug box
+  # ("A debugger has been found running in your system") on the untouched upstream
+  # image too, while every Windows debug API Wine exposes reports a clean process.
+  # This is QEMU with KVM (the host has /dev/kvm), Windows 10 LTSC, and the
+  # /oem folder below runs once at the end of the unattended install:
+  #
+  #   docker compose --profile mt5win up -d
+  #
+  # Then the terminal, Python and src/execution/mt5_adapter.py run inside the
+  # guest, and the guest writes its state file into /shared (drive Z:), which is
+  # `state/mt5-share` on this host. Nothing here is armed: MT5_LIVE_ARMED stays
+  # false until the terminal holds a logged-in account.
+  winmt5:
+    profiles: ["mt5win"]
+    image: dockurr/windows
+    container_name: reybot-winmt5
+    environment:
+      VERSION: "10l"
+      RAM_SIZE: "2G"
+      CPU_CORES: "2"
+      DISK_SIZE: "24G"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "127.0.0.1:8006:8006"
+      - "127.0.0.1:2222:22"
+      - "127.0.0.1:3389:3389"
+      - "127.0.0.1:3389:3389/udp"
+    volumes:
+      - ./state/winmt5:/storage
+      - ./state/mt5-share:/shared
+      - ./src/execution/windows:/oem
+    stop_grace_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
 volumes:
   reybot-state:
   mt5-config:
