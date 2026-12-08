@@ -1319,7 +1319,13 @@ def run_grid_cycle(policy: Policy, store: Store, armed: bool,
 def boot_book(policy: Policy, store: Store, armed: bool) -> None:
     global LOG_TAG
     LOG_TAG = policy.symbol
+    # the book's own arm switch wins over the global one: a paused policy
+    # shows as unarmed in the state file, so the terminal never lies
+    if policy.armed_override is not None:
+        armed = armed and policy.armed_override
+        log("wa", f"book paused by policy — armed={armed}")
     store.data["live_armed"] = armed
+    store.data["target_streak"] = policy.target_streak
     store.data["target_streak"] = policy.target_streak
     store.save()
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
