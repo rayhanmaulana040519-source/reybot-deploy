@@ -25,8 +25,6 @@ RUN dpkg --add-architecture i386 \
        ca-certificates wget unzip xvfb xauth cabextract procps \
        wine wine64 wine32:i386 libwine:i386 \
        libfreetype6 libgl1 libglib2.0-0 libgnutls30 \
-       libx11-6 libxext6 libxrender1 libxi6 libxtst6 \
-       libxcursor1 libxrandr2 libxfixes3 libxinerama1 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
