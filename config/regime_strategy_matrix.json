@@ -44,23 +44,24 @@
     "venue": "MT5_HFM_CENT",
     "symbol": "XAUUSDc",
     "currency": "USC",
-    "reference_equity_usc": 615.0,
+    "reference_equity_usc": 543.0,
     "timeframes": ["1m", "5m"],
     "style": "MICRO_MOMENTUM_SCALP",
     "fixed_lots": 0.01,
     "max_open_positions": 1,
     "guards": {
       "max_spread_points": 40,
-      "hard_stop_points": [150, 200],
-      "breakeven_at_points": 80,
-      "trailing_distance_points": 80,
+      "hard_stop_points": [75, 100],
+      "take_profit_points": 300,
+      "breakeven_at_points": 40,
+      "trailing_distance_points": 40,
       "daily_loss_cap_usc": 180.0,
       "hold_limit_seconds": 900
     },
     "policy_document": "config/risk_policy_cent_xau.json",
     "evidence": {
-      "at": "2026-12-07",
-      "note": "NO DEMO OR LIVE TRACK RECORD. The 180 USC daily cap is 29.3% of the 615 USC balance, and a 200-point stop on 0.01 lot is 2.00 USC; both are stated so the risk is visible, not hidden."
+      "at": "2026-12-08",
+      "note": "NO DEMO OR LIVE TRACK RECORD. The stop was tightened to 75-100 points and the target raised to 300 points: 1 point on 0.01 lot of XAUUSDc is 1 USC, so a stop is 75-100 USC (14-18% of 543 USC) and a target is 300 USC (55%), and the 180 USC daily cap stops two losses. The 40-point breakeven sits half a stop away, and the spread alone is 36 points, so a stop below 75 points would be inside the spread."
     }
   },
   "structural_sniper": {    "strategy_id": "REYBOT-1H-SNIPER",

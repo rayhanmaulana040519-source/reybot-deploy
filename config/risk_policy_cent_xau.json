@@ -6,8 +6,8 @@
   "account_currency": "USC",
   "note": "Cent account. Every figure below is in USC (US cent) unless it says points or lots. A live order leaves the adapter only when MT5_LIVE_ARMED is true AND this document validates; the spread, stop, breakeven and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
   "account": {
-    "reference_equity_usc": "615.0",
-    "approx_idr_reference": "100000",
+    "reference_equity_usc": "543.0",
+    "approx_idr_reference": "88300",
     "max_open_positions": 1,
     "allow_layering": false
   },
@@ -27,11 +27,12 @@
   },
   "guards": {
     "max_spread_points": 40,
-    "hard_stop_points": { "min": 150, "max": 200 },
-    "breakeven_at_points": 80,
-    "breakeven_offset_points": 5,
-    "trailing_start_points": 100,
-    "trailing_distance_points": 80,
+    "hard_stop_points": { "min": 75, "max": 100 },
+    "take_profit_points": 300,
+    "breakeven_at_points": 40,
+    "breakeven_offset_points": 3,
+    "trailing_start_points": 60,
+    "trailing_distance_points": 40,
     "daily_loss_cap_usc": "180.0",
     "max_trades_per_day": 12,
     "cooldown_after_loss_seconds": 600,

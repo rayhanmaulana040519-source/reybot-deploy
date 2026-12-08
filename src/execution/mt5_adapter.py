@@ -113,7 +113,13 @@ class Policy:
     @property
     def stop_points(self) -> tuple[float, float]:
         g = self.raw.get("guards", {}).get("hard_stop_points", {})
-        return float(g.get("min", 150)), float(g.get("max", 200))
+        return float(g.get("min", 75)), float(g.get("max", 100))
+
+    @property
+    def take_profit_points(self) -> float:
+        """The target in points: the reward side of the trade, independent of the
+        stop, so a tight stop is never also a tight target."""
+        return float(self.raw.get("guards", {}).get("take_profit_points", 300))
 
     @property
     def breakeven_points(self) -> float:
@@ -481,11 +487,12 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
         log("wa", "account does not allow trading — no order sent")
         return
     point = float(info.point)
-    stop_points = min(max(policy.stop_points[0], 150.0), policy.stop_points[1])
+    stop_points = min(max(policy.stop_points[0], 75.0), policy.stop_points[1])
+    target_points = policy.take_profit_points
     is_buy = side == "BUY"
     price = float(tick.ask if is_buy else tick.bid)
     sl = price - stop_points * point if is_buy else price + stop_points * point
-    tp = price + (stop_points * 2) * point if is_buy else price - (stop_points * 2) * point
+    tp = price + target_points * point if is_buy else price - target_points * point
     req = {
         "action": MT5.TRADE_ACTION_DEAL,
         "symbol": policy.symbol,
@@ -506,10 +513,11 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
     store.data["trades_today"] = int(store.data.get("trades_today", 0)) + 1
     store.data["last_trade_at"] = time.time()
     store.save()
-    log("ok", f"{side} {policy.lots} {policy.symbol} at {price} · SL {stop_points:.0f} pts")
+    log("ok", f"{side} {policy.lots} {policy.symbol} at {price} · "
+              f"SL {stop_points:.0f} pts · TP {target_points:.0f} pts")
     send_telegram(
         f"<b>REYBOT · MT5 OPEN</b>\n{policy.symbol} · {side} {policy.lots} lot\n"
-        f"entry {price:.2f} · SL {stop_points:.0f} pts · TP {stop_points * 2:.0f} pts\n"
+        f"entry {price:.2f} · SL {stop_points:.0f} pts · TP {target_points:.0f} pts\n"
         f"paper of record: LIVE CENT ACCOUNT"
     )
 
@@ -520,6 +528,10 @@ def main() -> int:
     armed = os.environ.get("MT5_LIVE_ARMED", "").strip().lower() == "true"
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
               f"live_armed={armed}")
+    log("ok", f"risk · stop {policy.stop_points[0]:.0f}-{policy.stop_points[1]:.0f} pts · "
+              f"tp {policy.take_profit_points:.0f} pts · breakeven {policy.breakeven_points:.0f} pts · "
+              f"trail {policy.trail_start:.0f}/{policy.trail_distance:.0f} pts · "
+              f"daily cap {policy.daily_loss_cap:.0f} USC")
     # The terminal may still be starting, or sitting on its login dialog. This
     # retries instead of exiting: an exit would restart the container in a loop
     # and bury the real reason in the log.
