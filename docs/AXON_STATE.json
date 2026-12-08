@@ -320,20 +320,18 @@
       "blockers": ["No real order was placed and none can be: there is no exchange credential and the live path is refused by design", "The chaser, trail and signer have no exchange fixture, only deterministic unit paths"]
     },
     "G5_vps_deployment": {
-      "status": "deployed on the VPS and healthy — paper only; Gemini and Telegram values still missing there",
-      "files": ["Dockerfile", "docker-compose.yml", ".dockerignore", ".env.example", "package.json", "scripts/replay_backtest.js"],
+      "status": "deployed on the VPS; MT5 terminal reachable over VNC, login still manual",
+      "files": ["Dockerfile", "docker-compose.yml", "src/execution/Dockerfile.mt5vnc", "src/execution/Dockerfile.bot", "src/execution/mt5_bridge_inner.sh", "src/execution/mt5_adapter.py", "config/risk_policy_cent_xau.json"],
       "evidence": [
-        "The VPS (reybot-18305, Ubuntu 24.04.5, 58 GB free) runs Docker 29.10.1 + Compose v5.8.1; `docker compose up -d --build` built the image and started `reybot` (Up, healthy, 127.0.0.1:3000->8080)",
-        "`curl http://127.0.0.1:3000/healthz` answered HTTP 200 with status ok, mode PAPER_ONLY, live false, live_armed false, policy axon-micro-300k-idr-v1, equity 18.5 and 12/14 roles active; `/api/agents/status` answered 200 with 12 active roles, 0 trades, weights 1.0 and roles COMPLETED at 3 runs; errors [] because Binance/Bybit are reachable from the VPS",
-        "The zero-token replay ran on the VPS: 2319 trades, 851 wins (36.7%), NET −59286.06 USDT, weights ORDER_FLOW 0.82, DERIVATIVES 1.00, ONCHAIN 0.82, CROSS_VENUE 0.90, written to /root/reybot/state/replay.json. It is a loss and not evidence of an edge",
-        "Deployment channel: a public mirror https://github.com/rayhanmaulana040519-source/reybot-deploy was created and the commit 9d55719 (81 files, no .env) cloned to /root/reybot without a token, deploy key or device login; the failed login attempt and its ssh key were removed first",
-        "`.env` on the VPS was copied from .env.example with mode 600 and no values; the container therefore logs 0/4 KEY(S) and Telegram reports NOT CONFIGURED"
+        "The browser terminal and its paper book run on the VPS: `reybot` Up (healthy), /healthz 200, mode TESTNET, runtime ACTIVE, /api/runtime/state and /api/mt5/state answering",
+        "The MT5 terminal runs in `reybot-mt5` (upstream gmag11/metatrader5_vnc with two fixes: mt5linux pinned to 0.1.9, and a 64-bit Wine Python at /opt/py311 carrying numpy 1.26.4 + MetaTrader5 5.0.45), with the KasmVNC desktop on 127.0.0.1:3001 and its RPyC bridge listening on 8002",
+        "The bot container `reybot-mt5-bot` attaches over RPyC successfully — the bridge logs accepted/welcome from it and the adapter prints `policy reybot-cent-xau-hfm-v1 · XAUUSDc · lots 0.01 · live_armed=False`",
+        "Build fixes made along the way: MetaTrader5 has no Linux wheel (Wine + Windows Python), numpy 2.x calls ucrtbase.dll.crealf under Wine (pinned 1.26.4), the silent installer's exit code is untrustworthy (assert terminal64.exe), mt5linux's newest release has a syntax error (pinned 0.1.9), the upstream image has no unzip and an unsigned WineHQ repo, and the bridge must run on Linux python so it can spawn Wine"
       ],
       "blockers": [
-        "GEMINI_API_KEY_1..4, TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are still empty in /root/reybot/.env, so the three optional model roles and the Telegram poller do not run; the operator must add the values there (never in the chat) and restart the stack",
-        "The replay calibration is not read by the runtime: weights sit in /root/reybot/state/replay.json, not on the mounted volume, and the runtime still starts at 1.0",
-        "The public mirror exposes the source so the VPS could clone without credentials; delete it or make it private once another deploy channel exists. The private rayhan repository remains the source of truth",
-        "The container binds 127.0.0.1:3000 only, so it is reachable on the VPS and through its tunnel but not published to a public host"
+        "`initialize()` still answers -10003 'MetaTrader 5 x64 not found' because the terminal is sitting on its login dialog: no account has been entered in it yet, so it registers no IPC pipe for the client to attach to. This step is interactive by nature — it needs the VNC desktop (http://127.0.0.1:3001, reached through an SSH tunnel) and the HFM demo credentials",
+        "The bot container restarts in a loop while initialize fails; it is harmless (state file says MT5_NOT_CONNECTED, no order path) but it should be left stopped until the terminal is logged in",
+        "No order has ever been sent: MT5_LIVE_ARMED is false and the account holds no balance, so the guards have not been exercised against a live account"
       ]
     },
     "G6_market_data_fallback": {
