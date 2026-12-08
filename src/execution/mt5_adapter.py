@@ -949,6 +949,15 @@ def maybe_dump_history(policy: Policy, store: Store) -> None:
     except OSError:
         pass
     total = int(request.get("bars", 100000))
+    if request.get("list_symbols"):
+        names = []
+        try:
+            for s in (MT5.symbols_get() or []):
+                names.append(str(s.name))
+        except Exception as exc:
+            log("wa", f"symbol listing failed — {redact(str(exc))}")
+        (STATE_DIR / "symbols-list.json").write_text(json.dumps(names), encoding="utf-8")
+        log("ok", f"symbol listing — {len(names)} symbols written")
     symbols = [str(s) for s in (request.get("symbols") or [policy.symbol])]
     info = MT5.symbol_info(policy.symbol)
     for symbol in symbols:
