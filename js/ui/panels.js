@@ -1287,6 +1287,40 @@ export function mountUI(ctx) {
       { label: 'STOP', num: true }, { label: 'TARGET', num: true }, { label: 'AGENT' }, { label: 'AGE' }, { label: '' }
     ], rows, broker.positions.length ? '' : 'NO OPEN POSITIONS — EXECUTION ENVIRONMENT IS PAPER'));
     renderServerPositions();
+    renderMt5Book();
+  }
+
+  /* the MT5 guest's own book, read from /api/mt5/state; MT5 is the only host
+     that can send a real order, so these rows carry no control */
+  function renderMt5Book() {
+    if (!mt5Guest || !mt5Guest.available) return;
+    const book = mt5Guest.state || {};
+    const acc = book.account || {};
+    const positions = acc.positions || [];
+    el.bottomBody.append(h('div', { class: 'section-label' },
+      'MT5 · HFM CENT · ' + String(acc.server || book.symbol || '—') + ' · ' +
+      (mt5Guest.live_armed ? 'ORDERS ARMED' : 'ORDERS UNARMED') + ' · ' +
+      fmt.group(Number(acc.balance) || 0, 2) + ' USC BALANCE · ' +
+      positions.length + ' OPEN · ' + (book.trades_today || 0) + ' TRADE(S)' +
+      (book.last_error ? ' · ' + book.last_error : '')));
+    const rows = positions.map((p) => {
+      const profit = Number(p.profit) || 0;
+      return h('tr', {},
+        h('td', { class: 'dim mono', text: String(p.ticket) }),
+        h('td', { class: 'sym', text: disp(p.symbol || book.symbol) }),
+        h('td', { class: p.type === 'BUY' ? 'up' : 'dn', text: String(p.type) }),
+        h('td', { class: 'num', text: (Number(p.volume) || 0).toFixed(2) }),
+        h('td', { class: 'num', text: (Number(p.price_open) || 0).toFixed(2) }),
+        h('td', { class: 'num dim', text: (Number(p.sl) || 0).toFixed(2) }),
+        h('td', { class: 'num dim', text: (Number(p.tp) || 0).toFixed(2) }),
+        h('td', { class: 'num ' + (profit >= 0 ? 'up' : 'dn'), text: (profit >= 0 ? '+' : '') + profit.toFixed(2) })
+      );
+    });
+    el.bottomBody.append(table([
+      { label: 'TICKET' }, { label: 'SYMBOL' }, { label: 'SIDE' }, { label: 'LOTS', num: true },
+      { label: 'ENTRY', num: true }, { label: 'STOP', num: true }, { label: 'TARGET', num: true },
+      { label: 'USC P&L', num: true }
+    ], rows, positions.length ? '' : 'NO OPEN MT5 POSITION — THE SCALPER SENDS ONE AT MOST'));
   }
 
   /* the execution host's own book, read from /api/runtime/state; this page can
@@ -1568,6 +1602,28 @@ export function mountUI(ctx) {
   pollServerHealth();
   pollServerBook();
 
+  /* the MT5 guest's account, read from /api/mt5/state: it is the only host that
+     can hold a real position, so this page only shows it */
+  let mt5Guest = null;
+  const pollMt5Book = () => {
+    fetch(new URL('../../api/mt5/state', import.meta.url), { cache: 'no-store' })
+      .then((r) => r.json().catch(() => null))
+      .then((j) => {
+        const next = j && typeof j === 'object' ? j : null;
+        const stamp = (v) => JSON.stringify(v && v.state) + String(v && v.available) + String(v && v.live_armed);
+        const changed = stamp(mt5Guest) !== stamp(next);
+        mt5Guest = next;
+        renderBalance();
+        if (changed) {
+          renderStatus();
+          if (state.bottomTab === 'positions' || state.bottomTab === 'portfolio') renderBottom();
+        }
+      })
+      .catch(() => { mt5Guest = null; });
+  };
+  const mt5Timer = setInterval(pollMt5Book, 10000);
+  pollMt5Book();
+
   /* the large balance readout in the top bar, from the execution host's book */
   function renderBalance() {
     const value = $('#balanceValue');
@@ -1580,6 +1636,22 @@ export function mountUI(ctx) {
       value.className = 'balance__v';
       sub.textContent = 'WAITING FOR SERVER BOOK';
       box.classList.remove('is-up', 'is-dn');
+      return;
+    }
+    if (mt5Guest && mt5Guest.available) {
+      const book = mt5Guest.state || {};
+      const acc = book.account || {};
+      const balance = Number(acc.balance) || 0;
+      const equity = Number(acc.equity) || balance;
+      const diff = equity - balance;
+      value.textContent = fmt.group(balance, 2) + ' USC';
+      value.className = 'balance__v ' + (diff > 0 ? 'up' : diff < 0 ? 'dn' : '');
+      box.classList.toggle('is-up', diff > 0);
+      box.classList.toggle('is-dn', diff < 0);
+      sub.textContent = (mt5Guest.live_armed ? 'ARMED' : 'UNARMED') + ' · ' +
+        String(acc.server || 'MT5 HFM CENT') + ' · ' + (book.trades_today || 0) + 'T · ' +
+        (acc.positions || []).length + 'P · ' + Number(equity).toFixed(2) + ' EQUITY USC' +
+        (book.last_error ? ' · ' + book.last_error : '');
       return;
     }
     const equity = Number(book.equity);
@@ -1665,6 +1737,20 @@ export function mountUI(ctx) {
         'SRV ' + (serverBook
           ? fmt.usd(Number(serverBook.equity)) + ' · ' + serverBook.trades + 'T · ' +
             (serverBook.positions_open || 0) + 'P'
+          : '—')),
+      h('span', {
+        class: 'sb',
+        title: mt5Guest && mt5Guest.available
+          ? 'MT5 HFM cent account · ' +
+            String(((mt5Guest.state || {}).account || {}).server || 'no server') + ' · ' +
+            (mt5Guest.live_armed ? 'orders armed' : 'orders unarmed') +
+            ' · day start ' +
+            Number(((mt5Guest.state || {}).day_start_equity) || 0).toFixed(2) + ' USC'
+          : 'no /api/mt5/state on this host'
+      }, dot(!!(mt5Guest && mt5Guest.available)),
+        'MT5 ' + (mt5Guest && mt5Guest.available
+          ? fmt.group(Number(((mt5Guest.state || {}).account || {}).balance) || 0, 2) + ' USC · ' +
+            (((mt5Guest.state || {}).account || {}).positions || []).length + 'P'
           : '—')),
       h('span', {
         class: 'sb',

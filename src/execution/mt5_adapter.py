@@ -550,6 +550,9 @@ def main() -> int:
     if snap.get("available"):
         store.roll_day(snap["equity"])
         store.data["equity"] = snap["equity"]
+        # the whole account, so the browser terminal can show the balance and the
+        # open position of the host that actually sends the orders
+        store.data["account"] = snap
         store.save()
     interval = int(os.environ.get("MT5_POLL_SECONDS", "10"))
     while True:
@@ -562,6 +565,7 @@ def main() -> int:
                 continue
             store.roll_day(snap["equity"])
             store.data["equity"] = snap["equity"]
+            store.data["account"] = snap
             info = MT5.symbol_info(policy.symbol)
             tick = MT5.symbol_info_tick(policy.symbol)
             reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
