@@ -45,7 +45,10 @@ POINT_VALUE_USC = 0.01  # contract 1.0, 0.01 lot: one point is 0.01 USC
 
 def load():
     doc = json.loads(DATA.read_text())
-    return doc["point"], doc["bars"]
+    # the adapter's chunked dump arrives newest-chunk first; the replay needs
+    # one ascending series
+    bars = sorted(doc["bars"], key=lambda b: b[0])
+    return doc["point"], bars
 
 
 def build_series(bars):
