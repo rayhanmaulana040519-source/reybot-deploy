@@ -27,8 +27,9 @@ RUN mkdir -p /opt/py311 \
     && rm -f /tmp/get-pip.py || true
 
 COPY src/execution/mt5_bridge.sh /opt/mt5_bridge.sh
+COPY src/execution/mt5_bridge_inner.sh /opt/mt5_bridge_inner.sh
 COPY src/execution/mt5_vnc_entry.sh /opt/mt5_vnc_entry.sh
-RUN chmod +x /opt/mt5_bridge.sh /opt/mt5_vnc_entry.sh
+RUN chmod +x /opt/mt5_bridge.sh /opt/mt5_bridge_inner.sh /opt/mt5_vnc_entry.sh
 
 ENTRYPOINT ["/opt/mt5_vnc_entry.sh"]
 CMD ["/init"]
