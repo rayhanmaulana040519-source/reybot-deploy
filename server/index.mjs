@@ -557,6 +557,8 @@ const server = createServer((req, res) => {
 });
 
 let shuttingDown = false;
+/* the AI candle brain watcher, started once the runtime is up */
+let brain = null;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
