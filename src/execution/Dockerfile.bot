@@ -12,7 +12,11 @@ ENV PYTHONUNBUFFERED=1 \
     MT5_RPYC_HOST=mt5 \
     MT5_RPYC_PORT=8001
 
-RUN pip install --no-cache-dir mt5linux==0.1.9
+# mt5linux pins numpy==1.21.4, which has no wheel for Python 3.11; numpy is
+# installed first so pip keeps that one and takes the rest of the client
+RUN pip install --no-cache-dir "numpy>=1.26,<2" \
+    && pip install --no-cache-dir --no-deps mt5linux==0.1.9 \
+    && pip install --no-cache-dir rpyc plumbum
 
 WORKDIR /app
 COPY config/ /app/config/
