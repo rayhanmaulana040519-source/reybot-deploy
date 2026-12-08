@@ -958,6 +958,25 @@ def maybe_dump_history(policy: Policy, store: Store) -> None:
             log("wa", f"symbol listing failed — {redact(str(exc))}")
         (STATE_DIR / "symbols-list.json").write_text(json.dumps(names), encoding="utf-8")
         log("ok", f"symbol listing — {len(names)} symbols written")
+    if request.get("symbol_info"):
+        infos = []
+        for name in [str(s) for s in request.get("symbol_info")]:
+            try:
+                s = MT5.symbol_info(name)
+                if s is None:
+                    infos.append({"name": name, "available": False})
+                    continue
+                infos.append({
+                    "name": name, "available": True,
+                    "point": float(s.point), "digits": int(s.digits),
+                    "contract_size": float(getattr(s, "trade_contract_size", 0) or 0),
+                    "volume_min": float(getattr(s, "volume_min", 0) or 0),
+                    "spread_points": (float(getattr(s, "spread", 0) or 0)),
+                })
+            except Exception as exc:
+                infos.append({"name": name, "available": False, "error": redact(str(exc))})
+        (STATE_DIR / "symbol-info.json").write_text(json.dumps(infos), encoding="utf-8")
+        log("ok", f"symbol info — {len(infos)} written")
     symbols = [str(s) for s in (request.get("symbols") or [policy.symbol])]
     info = MT5.symbol_info(policy.symbol)
     for symbol in symbols:
