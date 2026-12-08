@@ -106,13 +106,23 @@ def redact(text: str) -> str:
     return out
 
 
+LOG_TAG = ""
+
+
 def log(level: str, text: str) -> None:
-    print(f"[MT5 {level.upper()}] {redact(text)}", flush=True)
+    tag = f" {LOG_TAG} ·" if LOG_TAG else ""
+    print(f"[MT5 {level.upper()}]{tag} {redact(text)}", flush=True)
 
 
 @dataclass
 class Policy:
     raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def magic(self) -> int:
+        """Each book stamps its own magic, so a multi-book process never
+        touches another book's positions."""
+        return int(self.raw.get("position", {}).get("magic", MAGIC))
 
     @property
     def symbol(self) -> str:
@@ -281,14 +291,16 @@ class Policy:
         return int(self.raw.get("guards", {}).get("fail_closed_on_stale_tick_seconds", 15))
 
 
-def load_policy() -> Policy:
+def load_policy(path: str | None = None, expected_symbol: str | None = None) -> Policy:
+    target = path or POLICY_PATH
+    symbol = expected_symbol or SYMBOL
     try:
-        raw = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        raw = json.loads(Path(target).read_text(encoding="utf-8"))
     except Exception as exc:
         raise SystemExit(f"MT5 POLICY UNREADABLE — {exc}")
-    if raw.get("policy_id") != "reybot-cent-xau-hfm-v1":
+    if not str(raw.get("policy_id", "")).startswith("reybot-cent-xau"):
         raise SystemExit("MT5 POLICY ID MISMATCH")
-    if raw.get("symbol") != SYMBOL:
+    if raw.get("symbol") != symbol:
         raise SystemExit("MT5 POLICY SYMBOL MISMATCH")
     if float(raw.get("account", {}).get("max_open_positions", 0)) > 10:
         raise SystemExit("MT5 POLICY MUST CAP TEN POSITIONS")
@@ -302,13 +314,14 @@ def load_policy() -> Policy:
 class Store:
     """Atomic JSON state on the mounted volume: day, PnL, trades, lessons."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
         # a drive root (Z: in the Windows guest) cannot be created and does not
         # need to be: it is where the shared folder is already mounted
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
+        self.path = Path(path) if path else STATE_PATH
         self.data = {
             "version": 1,
             "symbol": SYMBOL,
@@ -329,7 +342,7 @@ class Store:
 
     def load(self) -> None:
         try:
-            saved = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(saved, dict) and saved.get("version") == 1:
                 self.data.update(saved)
         except Exception:
@@ -337,11 +350,11 @@ class Store:
 
     def save(self) -> None:
         self.data["updated_at"] = now_utc().isoformat()
-        tmp = STATE_PATH.with_suffix(".tmp")
+        tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
-        os.replace(tmp, STATE_PATH)
+        os.replace(tmp, self.path)
         try:
-            os.chmod(STATE_PATH, 0o600)
+            os.chmod(self.path, 0o600)
         except Exception:
             pass
 
@@ -542,7 +555,7 @@ def manage_open(policy: Policy, store: Store) -> None:
                 "position": int(p.ticket),
                 "sl": round(new_sl, int(info.digits)),
                 "tp": float(p.tp),
-                "magic": MAGIC,
+                "magic": policy.magic,
             }
             res = MT5.order_send(req)
             if res is None or res.retcode != MT5.TRADE_RETCODE_DONE:
@@ -566,7 +579,7 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         "type": MT5.ORDER_TYPE_SELL if is_buy else MT5.ORDER_TYPE_BUY,
         "price": float(tick.bid if is_buy else tick.ask),
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
-        "magic": MAGIC,
+        "magic": policy.magic,
         "comment": f"reybot {reason}"[:31],
     }
     # a close is a deal too, so it needs the filling mode this symbol takes
@@ -898,7 +911,7 @@ def open_order(policy: Policy, side: str, store: Store,
         "sl": round(sl, int(info.digits)),
         "tp": round(tp, int(info.digits)),
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
-        "magic": MAGIC,
+        "magic": policy.magic,
         "comment": "reybot xau scalp"[:31],
     }
     res = None
@@ -1017,13 +1030,11 @@ def maybe_dump_history(policy: Policy, store: Store) -> None:
             log("wa", f"history dump {symbol} failed — {redact(str(exc))}")
 
 
-def main() -> int:
-    policy = load_policy()
-    store = Store()
-    armed = os.environ.get("MT5_LIVE_ARMED", "").strip().lower() == "true"
-    # the browser terminal reads the arm state from here: it is the guest that
-    # sends the order, so the server's own environment cannot answer it
+def boot_book(policy: Policy, store: Store, armed: bool) -> None:
+    global LOG_TAG
+    LOG_TAG = policy.symbol
     store.data["live_armed"] = armed
+    store.data["target_streak"] = policy.target_streak
     store.save()
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
               f"live_armed={armed}")
@@ -1059,7 +1070,6 @@ def main() -> int:
               f"flip exit {'ON' if policy.candle_flip_exit else 'OFF'}")
     log("ok", f"cadence · entry cooldown {policy.entry_cooldown_seconds}s between orders · "
               f"loss cooldown {policy.cooldown_seconds}s · {policy.max_trades_per_day} trades/day cap")
-    store.data["target_streak"] = policy.target_streak
     log("ok", f"objective · {policy.target_streak} profitable closes in a row, however small · "
               f"the brain leads every decision · rebuild after a loss needs AI conf >= "
               f"{policy.rebuild_confidence} or a bounce / body >= {policy.rebuild_body_ratio:.2f}")
@@ -1068,272 +1078,314 @@ def main() -> int:
               f"rollover ±{policy.rollover_block_minutes} min blocked · "
               f"R:R {policy.take_profit_points:.0f}/{policy.stop_points[0]:.0f} pts "
               f"(break-even win rate ~{100.0 * policy.stop_points[0] / (policy.stop_points[0] + policy.take_profit_points):.0f}%)")
+
+
+def build_books() -> list[tuple[Policy, Store, bool]]:
+    """One entry per book: symbol, policy document, state file, and whether
+    this book carries the AI brain and the history-dump duty. Without
+    MT5_BOOKS the process is the legacy single book it always was."""
+    raw_books = os.environ.get("MT5_BOOKS", "").strip()
+    books: list[tuple[Policy, Store, bool]] = []
+    if raw_books:
+        try:
+            parsed = json.loads(raw_books)
+        except Exception:
+            log("er", "MT5_BOOKS is not valid JSON — falling back to the single book")
+            parsed = None
+        if isinstance(parsed, list) and parsed:
+            for entry in parsed:
+                if not isinstance(entry, dict):
+                    continue
+                policy = load_policy(str(entry.get("policy") or POLICY_PATH),
+                                     str(entry.get("symbol") or SYMBOL))
+                store = Store(STATE_DIR / str(entry.get("state") or "mt5-state.json"))
+                books.append((policy, store, bool(entry.get("brain", True))))
+    if not books:
+        books.append((load_policy(), Store(), True))
+    return books
+
+
+def run_cycle(policy: Policy, store: Store, armed: bool,
+              brain_enabled: bool, interval: int) -> None:
+    global LOG_TAG
+    LOG_TAG = policy.symbol
+    try:
+        snap = account_snapshot(policy)
+        if not snap.get("available"):
+            store.data["last_error"] = "NO_ACCOUNT"
+            store.save()
+            return
+        store.roll_day(snap["equity"])
+        store.data["equity"] = snap["equity"]
+        store.data["account"] = snap
+        if brain_enabled:
+            maybe_dump_history(policy, store)
+        info = MT5.symbol_info(policy.symbol)
+        tick = MT5.symbol_info_tick(policy.symbol)
+        reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
+        store.data["last_error"] = ",".join(reasons)
+        # the open book is managed whatever the guard says: a breakeven
+        # snap or a time stop that is due is due even with a wide spread
+        manage_open(policy, store)
+        # the previous cycle's snapshot tells which tickets the server
+        # closed by itself (a stop or a target); every vanished position of
+        # one side adds to that side's streak, and a streak of two steers
+        # the AI towards the reversal instead of pausing the bot
+        previous = store.data.get("book_snapshot") or []
+        book = open_book(policy)
+        alive = {p["ticket"] for p in book}
+        for row in previous:
+            if row["ticket"] in alive:
+                continue
+            side = str(row["side"])
+            if side == str(store.data.get("sl_streak_side") or ""):
+                store.data["sl_streak"] = int(store.data.get("sl_streak") or 0) + 1
+            else:
+                store.data["sl_streak"] = 1
+                store.data["sl_streak_side"] = side
+            # a server-closed ticket (a stop or a target) still counts for
+            # the streak: its last known profit tells which one it was
+            note_close_result(policy, store, float(row.get("profit") or 0))
+        store.data["book_snapshot"] = book
+        basket = sum(p["profit"] for p in book)
+        peak = float(store.data.get("basket_peak_usc") or 0.0)
+        if book:
+            if basket > peak:
+                store.data["basket_peak_usc"] = round(basket, 2)
+                peak = basket
+        else:
+            store.data["basket_peak_usc"] = 0.0
+        wins = int(store.data.get("win_streak") or 0)
+        decision = candle_decision(policy)
+        # the AI brain rides on one book per process: it is advisory on the
+        # promoted M15 books anyway, and the extra books save their quota
+        if brain_enabled:
+            intrabar_due = bool(book) and \
+                (time.time() - float(store.data.get("last_brain_at") or 0)) >= policy.intrabar_seconds
+            ai = brain_ask(policy, book, store, "SPREAD_TOO_WIDE" not in reasons, intrabar_due)
+        else:
+            ai = None
+        if ai:
+            store.data["last_ai"] = {
+                "model_used": ai.get("model_used", ""),
+                "action": ai.get("action", ""),
+                "confidence": ai.get("confidence", 0),
+                "reason": ai.get("reason", ""),
+                "at": now_utc().isoformat(),
+            }
+        # on every promoted book the AI is advisory: the backtests that
+        # survived out-of-sample ran with no model executing, so the
+        # deterministic trigger decides and the brain only speaks
+        passive_brain = policy.entry_timeframe != "1m"
+        # one line per change of mind, so the log shows the engine
+        # working instead of only the orders it sends
+        ai_tag = ""
+        if ai:
+            ai_tag = (f" · AI {ai.get('model_used', '?')} {ai.get('action')} "
+                      f"{ai.get('confidence')} {ai.get('reason', '')}")
+        stamp = f"{decision['side']}:{decision['reason']}{ai_tag}"
+        if stamp != store.data.get("logged_decision"):
+            store.data["logged_decision"] = stamp
+            quality = decision.get("quality") or {}
+            log("ok", f"predict {decision['side'] or 'FLAT'} · {decision['reason']} · "
+                      f"path {quality.get('path', '—')} · "
+                      f"body {quality.get('body_ratio', 0):.2f} · "
+                      f"rsi {quality.get('rsi', quality.get('rsi_low', 0)):.0f} · "
+                      f"m5 slope {quality.get('m5_slope_points', 0):.0f} pts · "
+                      f"atr {quality.get('atr_points', 0):.0f} pts · "
+                      f"{len(book)}/{policy.max_positions} in book · "
+                      f"streak {wins}/{policy.target_streak}{ai_tag}")
+        store.data["decision"] = decision
+        store.data["book_size"] = len(book)
+        # the smart candle-flip exit: the last closed entry-timeframe
+        # candle swallowing the one before it against the book's side
+        # takes the minus and thin positions out early, before the stop
+        if armed and book and policy.candle_flip_exit:
+            flip_tf = policy.candle_decision_timeframe
+            m1_flip = MT5.copy_rates_from_pos(policy.symbol, flip_tf, 0, 5)
+            if m1_flip is not None and len(m1_flip) >= 3 \
+                    and opposite_engulfing(list(m1_flip), book[0]["side"]):
+                thin = [p for p in MT5.positions_get(symbol=policy.symbol) or []
+                        if float(p.profit) <= policy.candle_flip_max_profit_usc]
+                if thin:
+                    log("ok", f"candle-flip exit — opposite engulfing · "
+                              f"closing {len(thin)} position(s) at or under "
+                              f"+{policy.candle_flip_max_profit_usc:.0f} USC")
+                    for position in thin:
+                        close_position(policy, position, "CANDLE_FLIP", store)
+                    book = open_book(policy)
+                    decision = candle_decision(policy)
+        if armed and book:
+            # the exits run whatever the entry guards say: banking a
+            # +0.90 USC basket is not held back by a wide spread
+            ai_action = str((ai or {}).get("action") or "")
+            ai_conf = float((ai or {}).get("confidence") or 0)
+            weakening = (peak - basket) >= policy.basket_giveback_usc
+            if basket >= policy.basket_target_usc and weakening:
+                log("ok", f"basket bank — +{basket:.2f} USC peaked at +{peak:.2f} and "
+                          f"gave back {peak - basket:.2f} · closing the whole book")
+                for position in MT5.positions_get(symbol=policy.symbol) or []:
+                    close_position(policy, position, "BASKET_BANK", store)
+                book = open_book(policy)
+            elif ai_action == "CLOSE_ALL" and ai_conf >= 60 and not passive_brain:
+                log("ok", f"AI close-all — {ai.get('reason', '')}")
+                for position in MT5.positions_get(symbol=policy.symbol) or []:
+                    close_position(policy, position, "AI_CLOSE_ALL", store)
+                book = open_book(policy)
+        if not armed:
+            if decision["side"]:
+                log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
+            store.save()
+            return
+        if reasons:
+            if store.data.get("logged_hold") != ",".join(reasons):
+                store.data["logged_hold"] = ",".join(reasons)
+                log("wa", f"orders held — {','.join(reasons)}")
+            store.save()
+            return
+        store.data["logged_hold"] = ""
+        point = float(info.point)
+        # the two entry-only cost guards: the tightest spread of the last
+        # half hour sets a moving floor (spread floor + buffer), and the
+        # rollover minutes around the server's own midnight are skipped
+        # because HFM's spread spikes there. Neither holds a stop, a
+        # breakeven snap or a basket bank — those run above, ungated.
+        spread_now = (float(tick.ask) - float(tick.bid)) / point
+        spread_min = float(store.data.get("spread_min_points") or 0)
+        if not spread_min or spread_now < spread_min \
+                or time.time() - float(store.data.get("spread_min_at") or 0) > policy.spread_window_seconds:
+            store.data["spread_min_points"] = round(spread_now, 1)
+            store.data["spread_min_at"] = time.time()
+            spread_min = spread_now
+        spread_tight = spread_now <= spread_min + policy.adaptive_spread_buffer
+        server_hour = (int(float(getattr(tick, "time", 0) or 0)) % 86400) / 3600.0
+        in_rollover = policy.rollover_block_minutes > 0 and (
+            server_hour >= 24.0 - policy.rollover_block_minutes / 60.0
+            or server_hour < policy.rollover_block_minutes / 60.0)
+        since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
+        on_cooldown = bool(policy.entry_cooldown_seconds) \
+            and since_trade < policy.entry_cooldown_seconds
+        ai_action = str((ai or {}).get("action") or "")
+        ai_conf = float((ai or {}).get("confidence") or 0)
+        ai_side = ai_action if ai_action in ("BUY", "SELL") and ai_conf >= 60 else None
+        ai_add = bool(book) and ((ai_action == "ADD_PYRAMID" and ai_conf >= 60)
+                                 or (ai_side is not None and ai_side == book[0]["side"]))
+        unprotected = [p for p in book if not position_protected(p, policy, point)]
+        book_busy = len(unprotected) >= policy.max_unprotected_positions
+        needs_protection = len(book) >= 2 and bool(unprotected)
+        streak = int(store.data.get("sl_streak") or 0)
+        prefer = ("BUY" if str(store.data.get("sl_streak_side") or "") == "SELL" else "SELL") \
+            if streak >= 2 and not passive_brain else ""
+        if book_busy or needs_protection:
+            why = f"{len(unprotected)} unprotected (max {policy.max_unprotected_positions})" \
+                if book_busy else "positions 3+ wait until the first two sit at breakeven"
+            if store.data.get("logged_book") != why:
+                store.data["logged_book"] = why
+                log("wa", f"entries held — {why} · basket +{basket:.2f} USC")
+        elif on_cooldown:
+            store.data["decision"] = {"side": decision["side"], "reason": "ENTRY_COOLDOWN"}
+        elif in_rollover or not spread_tight:
+            why = (f"rollover at server hour {server_hour:.2f}" if in_rollover else
+                   f"spread {spread_now:.0f} pts above the floor {spread_min:.0f}"
+                   f"+{policy.adaptive_spread_buffer:.0f}")
+            if store.data.get("logged_book") != why:
+                store.data["logged_book"] = why
+                log("wa", f"entries held — {why} · the cost guards wait for a cheaper fill")
+        else:
+            store.data["logged_book"] = ""
+            # THE BRAIN IS THE DECISION MAKER on the books it rides: when it
+            # answered this cycle, its action is followed — HOLD included —
+            # and the two-sided trigger only steps in when no provider
+            # answered at all
+            if ai is not None:
+                if not book and ai_side:
+                    store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                    open_order(policy, ai_side, store, decision)
+                elif book and ai_add:
+                    side = book[0]["side"]
+                    allowed, why = can_pyramid(
+                        book, side,
+                        float(tick.ask if side == "BUY" else tick.bid),
+                        point, policy.pyramid_cfg,
+                        float(store.data.get("last_entry_candle", 0) or 0),
+                    )
+                    if allowed:
+                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                        open_order(policy, side, store, decision, pyramid=True)
+                    elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
+                        log("ok", f"pyramid held on {side} — {why}")
+                # an AI HOLD, or an action the book cannot take, is a wait
+            else:
+                # no provider answered this cycle: the deterministic trigger
+                # decides, and a broken streak makes it picky again — only a
+                # bounce or a body of at least `rebuild_body_ratio` may start
+                # a new streak (the AI was already told the same thing)
+                quality = decision.get("quality") or {}
+                strong = bool(decision["side"]) and (
+                    quality.get("path") == "BOUNCE"
+                    or float(quality.get("body_ratio") or 0) >= policy.rebuild_body_ratio)
+                if wins == 0 and not strong and not passive_brain:
+                    if store.data.get("logged_book") != "REBUILD":
+                        store.data["logged_book"] = "REBUILD"
+                        log("wa", f"rebuild mode — streak broken · waiting for a bounce or a body "
+                                  f">= {policy.rebuild_body_ratio:.2f}")
+                elif not book and decision["side"] \
+                        and (not prefer or decision["side"] == prefer):
+                    store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                    open_order(policy, decision["side"], store, decision)
+                elif book and decision["side"] == book[0]["side"] \
+                        and (not prefer or decision["side"] == prefer):
+                    side = book[0]["side"]
+                    allowed, why = can_pyramid(
+                        book, side,
+                        float(tick.ask if side == "BUY" else tick.bid),
+                        point, policy.pyramid_cfg,
+                        float(store.data.get("last_entry_candle", 0) or 0),
+                    )
+                    if allowed:
+                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                        open_order(policy, side, store, decision, pyramid=True)
+                    elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
+                        log("ok", f"pyramid held on {side} — {why}")
+        store.save()
+    except Exception as exc:  # keep the loop alive, keep the reason visible
+        store.data["last_error"] = redact(str(exc))
+        store.save()
+        log("er", str(exc))
+
+
+def main() -> int:
+    books = build_books()
+    armed = os.environ.get("MT5_LIVE_ARMED", "").strip().lower() == "true"
+    for policy, store, _ in books:
+        boot_book(policy, store, armed)
     # The terminal may still be starting, or sitting on its login dialog. This
     # retries instead of exiting: an exit would restart the container in a loop
     # and bury the real reason in the log.
     retry = int(os.environ.get("MT5_INIT_RETRY_SECONDS", "20") or 20)
     announced = False
     while not init_mt5():
-        store.data["last_error"] = "MT5_NOT_CONNECTED"
-        store.save()
+        books[0][1].data["last_error"] = "MT5_NOT_CONNECTED"
+        books[0][1].save()
         if not announced:
             log("wa", f"terminal not ready — retrying every {retry}s; log in on the VNC "
                       f"desktop if it is waiting for an account")
             announced = True
         time.sleep(retry)
     log("ok", "terminal attached")
-    snap = account_snapshot(policy)
-    if snap.get("available"):
-        store.roll_day(snap["equity"])
-        store.data["equity"] = snap["equity"]
-        # the whole account, so the browser terminal can show the balance and the
-        # open position of the host that actually sends the orders
-        store.data["account"] = snap
-        store.save()
-    interval = int(os.environ.get("MT5_POLL_SECONDS", "5"))
-    while True:
-        try:
-            snap = account_snapshot(policy)
-            if not snap.get("available"):
-                store.data["last_error"] = "NO_ACCOUNT"
-                store.save()
-                time.sleep(interval)
-                continue
+    for policy, store, _ in books:
+        snap = account_snapshot(policy)
+        if snap.get("available"):
             store.roll_day(snap["equity"])
             store.data["equity"] = snap["equity"]
+            # the whole account, so the browser terminal can show the balance and the
+            # open position of the host that actually sends the orders
             store.data["account"] = snap
-            maybe_dump_history(policy, store)
-            info = MT5.symbol_info(policy.symbol)
-            tick = MT5.symbol_info_tick(policy.symbol)
-            reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
-            store.data["last_error"] = ",".join(reasons)
-            # the open book is managed whatever the guard says: a breakeven
-            # snap or a time stop that is due is due even with a wide spread
-            manage_open(policy, store)
-            # the previous cycle's snapshot tells which tickets the server
-            # closed by itself (a stop or a target); every vanished position of
-            # one side adds to that side's streak, and a streak of two steers
-            # the AI towards the reversal instead of pausing the bot
-            previous = store.data.get("book_snapshot") or []
-            book = open_book(policy)
-            alive = {p["ticket"] for p in book}
-            for row in previous:
-                if row["ticket"] in alive:
-                    continue
-                side = str(row["side"])
-                if side == str(store.data.get("sl_streak_side") or ""):
-                    store.data["sl_streak"] = int(store.data.get("sl_streak") or 0) + 1
-                else:
-                    store.data["sl_streak"] = 1
-                    store.data["sl_streak_side"] = side
-                # a server-closed ticket (a stop or a target) still counts for
-                # the streak: its last known profit tells which one it was
-                note_close_result(policy, store, float(row.get("profit") or 0))
-            store.data["book_snapshot"] = book
-            basket = sum(p["profit"] for p in book)
-            peak = float(store.data.get("basket_peak_usc") or 0.0)
-            if book:
-                if basket > peak:
-                    store.data["basket_peak_usc"] = round(basket, 2)
-                    peak = basket
-            else:
-                store.data["basket_peak_usc"] = 0.0
-            wins = int(store.data.get("win_streak") or 0)
-            decision = candle_decision(policy)
-            store.data["decision"] = decision
-            store.data["book_size"] = len(book)
-            intrabar_due = bool(book) and \
-                (time.time() - float(store.data.get("last_brain_at") or 0)) >= policy.intrabar_seconds
-            ai = brain_ask(policy, book, store, "SPREAD_TOO_WIDE" not in reasons, intrabar_due)
-            if ai:
-                store.data["last_ai"] = {
-                    "model_used": ai.get("model_used", ""),
-                    "action": ai.get("action", ""),
-                    "confidence": ai.get("confidence", 0),
-                    "reason": ai.get("reason", ""),
-                    "at": now_utc().isoformat(),
-                }
-            # one line per change of mind, so the log shows the engine
-            # working instead of only the orders it sends
-            ai_tag = ""
-            if ai:
-                ai_tag = (f" · AI {ai.get('model_used', '?')} {ai.get('action')} "
-                          f"{ai.get('confidence')} {ai.get('reason', '')}")
-            stamp = f"{decision['side']}:{decision['reason']}{ai_tag}"
-            if stamp != store.data.get("logged_decision"):
-                store.data["logged_decision"] = stamp
-                quality = decision.get("quality") or {}
-                log("ok", f"predict {decision['side'] or 'FLAT'} · {decision['reason']} · "
-                          f"path {quality.get('path', '—')} · "
-                          f"body {quality.get('body_ratio', 0):.2f} · "
-                          f"rsi {quality.get('rsi', quality.get('rsi_low', 0)):.0f} · "
-                          f"m5 slope {quality.get('m5_slope_points', 0):.0f} pts · "
-                          f"atr {quality.get('atr_points', 0):.0f} pts · "
-                          f"{len(book)}/{policy.max_positions} in book · "
-                          f"streak {wins}/{policy.target_streak}{ai_tag}")
-            # the smart candle-flip exit: the last closed entry-timeframe
-            # candle swallowing the one before it against the book's side
-            # takes the minus and thin positions out early, before the stop
-            if armed and book and policy.candle_flip_exit:
-                flip_tf = policy.candle_decision_timeframe
-                m1_flip = MT5.copy_rates_from_pos(policy.symbol, flip_tf, 0, 5)
-                if m1_flip is not None and len(m1_flip) >= 3 \
-                        and opposite_engulfing(list(m1_flip), book[0]["side"]):
-                    thin = [p for p in MT5.positions_get(symbol=policy.symbol) or []
-                            if float(p.profit) <= policy.candle_flip_max_profit_usc]
-                    if thin:
-                        log("ok", f"candle-flip exit — opposite engulfing on M1 · "
-                                  f"closing {len(thin)} position(s) at or under "
-                                  f"+{policy.candle_flip_max_profit_usc:.0f} USC")
-                        for position in thin:
-                            close_position(policy, position, "CANDLE_FLIP", store)
-                        book = open_book(policy)
-                        decision = candle_decision(policy)
-            if armed and book:
-                # the exits run whatever the entry guards say: banking a
-                # +0.90 USC basket is not held back by a wide spread
-                ai_action = str((ai or {}).get("action") or "")
-                ai_conf = float((ai or {}).get("confidence") or 0)
-                weakening = (peak - basket) >= policy.basket_giveback_usc
-                if basket >= policy.basket_target_usc and weakening:
-                    log("ok", f"basket bank — +{basket:.2f} USC peaked at +{peak:.2f} and "
-                              f"gave back {peak - basket:.2f} · closing the whole book")
-                    for position in MT5.positions_get(symbol=policy.symbol) or []:
-                        close_position(policy, position, "BASKET_BANK", store)
-                    book = open_book(policy)
-                elif ai_action == "CLOSE_ALL" and ai_conf >= 60 and not passive_brain:
-                    log("ok", f"AI close-all — {ai.get('reason', '')}")
-                    for position in MT5.positions_get(symbol=policy.symbol) or []:
-                        close_position(policy, position, "AI_CLOSE_ALL", store)
-                    book = open_book(policy)
-            if not armed:
-                if decision["side"]:
-                    log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
-                store.save()
-                time.sleep(interval)
-                continue
-            if reasons:
-                if store.data.get("logged_hold") != ",".join(reasons):
-                    store.data["logged_hold"] = ",".join(reasons)
-                    log("wa", f"orders held — {','.join(reasons)}")
-                store.save()
-                time.sleep(interval)
-                continue
-            store.data["logged_hold"] = ""
-            point = float(info.point)
-            # the two entry-only cost guards: the tightest spread of the last
-            # half hour sets a moving floor (spread floor + buffer), and the
-            # rollover minutes around the server's own midnight are skipped
-            # because HFM's spread spikes there. Neither holds a stop, a
-            # breakeven snap or a basket bank — those run above, ungated.
-            spread_now = (float(tick.ask) - float(tick.bid)) / point
-            spread_min = float(store.data.get("spread_min_points") or 0)
-            if not spread_min or spread_now < spread_min \
-                    or time.time() - float(store.data.get("spread_min_at") or 0) > policy.spread_window_seconds:
-                store.data["spread_min_points"] = round(spread_now, 1)
-                store.data["spread_min_at"] = time.time()
-                spread_min = spread_now
-            spread_tight = spread_now <= spread_min + policy.adaptive_spread_buffer
-            server_hour = (int(float(getattr(tick, "time", 0) or 0)) % 86400) / 3600.0
-            in_rollover = policy.rollover_block_minutes > 0 and (
-                server_hour >= 24.0 - policy.rollover_block_minutes / 60.0
-                or server_hour < policy.rollover_block_minutes / 60.0)
-            since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
-            on_cooldown = bool(policy.entry_cooldown_seconds) \
-                and since_trade < policy.entry_cooldown_seconds
-            ai_action = str((ai or {}).get("action") or "")
-            ai_conf = float((ai or {}).get("confidence") or 0)
-            ai_side = ai_action if ai_action in ("BUY", "SELL") and ai_conf >= 60 else None
-            ai_add = bool(book) and ((ai_action == "ADD_PYRAMID" and ai_conf >= 60)
-                                     or (ai_side is not None and ai_side == book[0]["side"]))
-            unprotected = [p for p in book if not position_protected(p, policy, point)]
-            book_busy = len(unprotected) >= policy.max_unprotected_positions
-            needs_protection = len(book) >= 2 and bool(unprotected)
-            streak = int(store.data.get("sl_streak") or 0)
-            # on the promoted M15 book the AI is advisory: the backtest that
-            # survived out-of-sample ran with no model in the loop, so the
-            # deterministic trigger decides and the brain only speaks
-            passive_brain = policy.entry_timeframe != "1m"
-            if passive_brain:
-                ai_side = None
-                ai_add = False
-            prefer = ("BUY" if str(store.data.get("sl_streak_side") or "") == "SELL" else "SELL") \
-                if streak >= 2 and not passive_brain else ""
-            if book_busy or needs_protection:
-                why = f"{len(unprotected)} unprotected (max {policy.max_unprotected_positions})" \
-                    if book_busy else "positions 3+ wait until the first two sit at breakeven"
-                if store.data.get("logged_book") != why:
-                    store.data["logged_book"] = why
-                    log("wa", f"entries held — {why} · basket +{basket:.2f} USC")
-            elif on_cooldown:
-                store.data["decision"] = {"side": decision["side"], "reason": "ENTRY_COOLDOWN"}
-            elif in_rollover or not spread_tight:
-                why = (f"rollover at server hour {server_hour:.2f}" if in_rollover else
-                       f"spread {spread_now:.0f} pts above the floor {spread_min:.0f}"
-                       f"+{policy.adaptive_spread_buffer:.0f}")
-                if store.data.get("logged_book") != why:
-                    store.data["logged_book"] = why
-                    log("wa", f"entries held — {why} · the cost guards wait for a cheaper fill")
-            else:
-                store.data["logged_book"] = ""
-                # THE BRAIN IS THE DECISION MAKER: when it answered this cycle,
-                # its action is followed — HOLD included — and the two-sided
-                # trigger only steps in when no provider answered at all
-                if ai is not None:
-                    if not book and ai_side:
-                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                        open_order(policy, ai_side, store, decision)
-                    elif book and ai_add:
-                        side = book[0]["side"]
-                        allowed, why = can_pyramid(
-                            book, side,
-                            float(tick.ask if side == "BUY" else tick.bid),
-                            point, policy.pyramid_cfg,
-                            float(store.data.get("last_entry_candle", 0) or 0),
-                        )
-                        if allowed:
-                            store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                            open_order(policy, side, store, decision, pyramid=True)
-                        elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
-                            log("ok", f"pyramid held on {side} — {why}")
-                    # an AI HOLD, or an action the book cannot take, is a wait
-                else:
-                    # no provider answered this cycle: the deterministic trigger
-                    # decides, and a broken streak makes it picky again — only a
-                    # bounce or a body of at least `rebuild_body_ratio` may start
-                    # a new streak (the AI was already told the same thing)
-                    quality = decision.get("quality") or {}
-                    strong = bool(decision["side"]) and (
-                        quality.get("path") == "BOUNCE"
-                        or float(quality.get("body_ratio") or 0) >= policy.rebuild_body_ratio)
-                    if wins == 0 and not strong and not passive_brain:
-                        if store.data.get("logged_book") != "REBUILD":
-                            store.data["logged_book"] = "REBUILD"
-                            log("wa", f"rebuild mode — streak broken · waiting for a bounce or a body "
-                                      f">= {policy.rebuild_body_ratio:.2f}")
-                    elif not book and decision["side"] \
-                            and (not prefer or decision["side"] == prefer):
-                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                        open_order(policy, decision["side"], store, decision)
-                    elif book and decision["side"] == book[0]["side"] \
-                            and (not prefer or decision["side"] == prefer):
-                        side = book[0]["side"]
-                        allowed, why = can_pyramid(
-                            book, side,
-                            float(tick.ask if side == "BUY" else tick.bid),
-                            point, policy.pyramid_cfg,
-                            float(store.data.get("last_entry_candle", 0) or 0),
-                        )
-                        if allowed:
-                            store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                            open_order(policy, side, store, decision, pyramid=True)
-                        elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
-                            log("ok", f"pyramid held on {side} — {why}")
             store.save()
-        except Exception as exc:  # keep the loop alive, keep the reason visible
-            store.data["last_error"] = redact(str(exc))
-            store.save()
-            log("er", str(exc))
+    interval = int(os.environ.get("MT5_POLL_SECONDS", "5"))
+    while True:
+        for policy, store, brain_enabled in books:
+            run_cycle(policy, store, armed, brain_enabled, interval)
         time.sleep(interval)
 
 

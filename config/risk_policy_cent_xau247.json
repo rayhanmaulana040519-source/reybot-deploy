@@ -1,0 +1,83 @@
+{
+  "policy_id": "reybot-cent-xau247-v1",
+  "mode": "LIVE",
+  "venue": "MT5_HFM_CENT",
+  "symbol": "XAUUSD247c",
+  "account_currency": "USC",
+  "note": "Second book: the 24/7 gold symbol on the same HFM cent account. Every figure in USC unless it says points or lots; the arithmetic is measured on this server (contract 1.0, so 0.01 lot is 0.01 oz, one point is 0.01 USC, a 1536-point stop is 15.36 USC and a 2458-point target is 24.58 USC). This book trades around the clock including weekends, which is where its edge comes from; positions may be held over a weekend gap.",
+  "account": {
+    "reference_equity_usc": "520.0",
+    "approx_idr_reference": "84500",
+    "max_open_positions": 1,
+    "max_total_lots": "0.01",
+    "allow_layering": false
+  },
+  "position": {
+    "fixed_lots": "0.01",
+    "max_lots": "0.01",
+    "magic": 615102,
+    "deviation_points": 20
+  },
+  "strategy": {
+    "timeframes": ["15m", "75m"],
+    "style": "M15_WIDE_TARGET_TREND_TRIGGER",
+    "entry": "TWO_SIDED_M15_TREND_OR_BOUNCE",
+    "entry_timeframe": "15m",
+    "hold_limit_seconds": 9000,
+    "min_atr_points": 20,
+    "m1_fast_ema": 9,
+    "m5_fast_ema": 9,
+    "m5_min_slope_points": 0,
+    "min_body_ratio": 0.3,
+    "rsi_period": 7,
+    "rsi_overbought": 85,
+    "rsi_oversold": 15,
+    "rsi_bounce_buy_max": 30,
+    "rsi_bounce_sell_min": 70,
+    "min_rejection_wick": 0.5,
+    "candle_flip_exit": true,
+    "candle_flip_max_profit_usc": 0,
+    "close_on_opposite_candle": false,
+    "require_spread_ok": true
+  },
+  "objective": {
+    "target_streak": 5,
+    "rebuild_confidence": 70,
+    "rebuild_body_ratio": 0.5
+  },
+  "pyramiding": {
+    "enabled": false,
+    "max_positions": 1,
+    "min_distance_points": 15,
+    "max_unprotected_positions": 1,
+    "require_first_in_profit": false
+  },
+  "guards": {
+    "max_spread_points": 48,
+    "adaptive_spread_buffer_points": 6,
+    "spread_window_seconds": 1800,
+    "rollover_block_minutes": 0,
+    "hard_stop_points": { "min": 1536, "max": 1536 },
+    "take_profit_points": { "min": 2458, "max": 2458 },
+    "breakeven_at_points": 49,
+    "breakeven_offset_points": 24,
+    "trailing_start_points": 225,
+    "trailing_distance_points": 150,
+    "basket_target_usc": "0.90",
+    "basket_giveback_usc": "0.30",
+    "intrabar_seconds": 15,
+    "daily_loss_cap_usc": "160.0",
+    "max_trades_per_day": 20,
+    "cooldown_between_entries_seconds": 0,
+    "cooldown_after_loss_seconds": 3600,
+    "fail_closed_on_stale_tick_seconds": 15
+  },
+  "fees": {
+    "note": "HFM cent spread is the only cost modelled here; the measured spread on XAUUSD247c is 34 points and no commission is assumed.",
+    "assumed_spread_points": 34
+  },
+  "promotion": {
+    "status": "PROMOTED BY OUT-OF-SAMPLE GRID — SECOND BOOK",
+    "evidence": "Promoted 2026-12-08 from the per-symbol settings search (config/mt5_grid_symbols.json): all ten FX pairs failed out-of-sample on their own broker histories, and this symbol produced the strongest survivor of the whole search — the same M15 predictor and tight breakeven replayed on 100000 real HFM M1 bars answered +414.96 USC out-of-sample over 1045 trades with a profit factor of 1.92 and a 32.6% win rate. Contract arithmetic verified live from the terminal: point 0.01, contract 1.0, volume min 0.01, spread 34 points, so the replay's money scale is exact. Its rollover block is disabled because this symbol trades through the server's midnight. The two gold books trade the same underlying: when both hold a position in the same direction the exposure doubles (worst concurrent case ~24 USC, about 4.6% of capital), which is accepted here. No configuration guarantees a profit and none is claimed; this book is promoted to be watched."
+  }
+}
