@@ -22,6 +22,18 @@ $env:PYTHONUTF8 = '1'
 $env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
 $env:MT5_LIVE_ARMED = 'false'
 
+# The shared folder is a network drive and its mapping can drop (a reboot or an
+# idle SMB session): without it the adapter cannot create its state directory, so
+# it is mapped again here, before anything is written.
+if (-not (Test-Path 'Z:\')) {
+  & net use 'Z:' '\\host.lan\Data' /persistent:yes 2>&1 | Out-Null
+  Start-Sleep -Seconds 2
+}
+if (-not (Test-Path 'Z:\')) {
+  ("{0} shared folder is not reachable — adapter stays off" -f (Get-Date).ToString('s')) | Add-Content -Path $log
+  return
+}
+
 $envFile = Join-Path $root 'mt5.env'
 if (Test-Path $envFile) {
   foreach ($line in Get-Content $envFile) {

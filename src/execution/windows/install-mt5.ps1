@@ -26,9 +26,11 @@ if (-not (Test-Path $python)) {
 }
 if (Test-Path $python) { & $python --version } else { Write-Host 'python missing' }
 
-# 2. The client package. numpy first: MetaTrader5 imports it.
+# 2. The client package. numpy first, and it must stay on 1.x: MetaTrader5
+#    5.0.45 was compiled against numpy 1.x, so numpy 2 answers
+#    `AttributeError: _ARRAY_API not found` on import.
 Step 'pip'
-& $python -m pip install --no-cache-dir --disable-pip-version-check numpy
+& $python -m pip install --no-cache-dir --disable-pip-version-check 'numpy>=1.26,<2'
 & $python -m pip install --no-cache-dir --disable-pip-version-check 'MetaTrader5==5.0.45'
 & $python -c "import MetaTrader5 as m, numpy as n; print('MetaTrader5', m.__version__, 'numpy', n.__version__)"
 

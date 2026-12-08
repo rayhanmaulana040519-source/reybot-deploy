@@ -172,7 +172,12 @@ class Store:
     """Atomic JSON state on the mounted volume: day, PnL, trades, lessons."""
 
     def __init__(self) -> None:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        # a drive root (Z: in the Windows guest) cannot be created and does not
+        # need to be: it is where the shared folder is already mounted
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
         self.data = {
             "version": 1,
             "symbol": SYMBOL,
