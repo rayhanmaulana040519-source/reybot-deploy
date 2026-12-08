@@ -239,6 +239,21 @@ class Policy:
         return float(self.raw.get("objective", {}).get("rebuild_body_ratio", 0.5))
 
     @property
+    def adaptive_spread_buffer(self) -> float:
+        """Entries need a spread within this much of the session's tightest."""
+        return float(self.raw.get("guards", {}).get("adaptive_spread_buffer_points", 6))
+
+    @property
+    def spread_window_seconds(self) -> int:
+        """How long the tightest spread is remembered."""
+        return int(self.raw.get("guards", {}).get("spread_window_seconds", 1800))
+
+    @property
+    def rollover_block_minutes(self) -> int:
+        """Entries are blocked this many minutes around the server rollover."""
+        return int(self.raw.get("guards", {}).get("rollover_block_minutes", 15))
+
+    @property
     def strategy_cfg(self) -> dict[str, Any]:
         """The candle prediction rules, read straight from this document."""
         return dict(self.raw.get("strategy", {}))
@@ -331,6 +346,9 @@ class Store:
             self.data["sl_streak_side"] = ""
             # the streak objective is a per-day race; the best streak persists
             self.data["win_streak"] = 0
+            self.data["day_results"] = []
+            self.data["spread_min_points"] = 0
+            self.data["spread_min_at"] = 0
         # a day can roll while the account is still unfunded, which leaves that
         # day's opening equity at 0 and makes the daily loss cap unusable; the
         # first funded reading becomes the day's opening equity then
@@ -636,6 +654,12 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
     streak = int(store.data.get("sl_streak") or 0)
     prefer = ("BUY" if streak_side == "SELL" else "SELL") if streak >= 2 else ""
     wins = int(store.data.get("win_streak") or 0)
+    results = store.data.get("day_results") or []
+    profits = [float(r["profit"]) for r in results]
+    wins_n = sum(1 for p in profits if p > 0)
+    losses_n = len(profits) - wins_n
+    avg_win = (sum(p for p in profits if p > 0) / wins_n) if wins_n else 0.0
+    avg_loss = (sum(p for p in profits if p < 0) / losses_n) if losses_n else 0.0
     return {
         "as_of": now_utc().isoformat(timespec="seconds"),
         "symbol": policy.symbol,
@@ -654,6 +678,13 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
         },
         "sl_streak": {"side": streak_side, "count": streak, "prefer": prefer},
         "win_streak": {"current": wins, "target": policy.target_streak},
+        "performance": {
+            "closes": len(profits),
+            "wins": wins_n,
+            "win_rate_pct": round(100.0 * wins_n / len(profits), 1) if profits else 0.0,
+            "avg_win_usc": round(avg_win, 2),
+            "avg_loss_usc": round(avg_loss, 2),
+        },
         "recent_trades": [
             {"side": t.get("side"), "profit_usc": round(float(t.get("profit") or 0), 2),
              "reason": t.get("reason")}
@@ -743,7 +774,11 @@ def position_protected(row: dict[str, Any], policy: Policy, point: float) -> boo
 
 def note_close_result(policy: Policy, store: Store, profit: float) -> None:
     """The streak objective: profitable closes stack — however small — and one
-    losing close resets the count to zero."""
+    losing close resets the count to zero. Every close also lands in the day's
+    result list, which the brain reads as its own performance report."""
+    results = store.data.get("day_results") or []
+    results.append({"profit": round(profit, 2), "at": now_utc().isoformat(timespec="seconds")})
+    store.data["day_results"] = results[-200:]
     if profit > 0:
         streak = int(store.data.get("win_streak") or 0) + 1
         store.data["win_streak"] = streak
@@ -910,6 +945,11 @@ def main() -> int:
     log("ok", f"objective · {policy.target_streak} profitable closes in a row, however small · "
               f"the brain leads every decision · rebuild after a loss needs AI conf >= "
               f"{policy.rebuild_confidence} or a bounce / body >= {policy.rebuild_body_ratio:.2f}")
+    log("ok", f"cost guards · spread floor = tightest of {policy.spread_window_seconds // 60} min "
+              f"+{policy.adaptive_spread_buffer:.0f} pts (cap {policy.max_spread_points:.0f}) · "
+              f"rollover ±{policy.rollover_block_minutes} min blocked · "
+              f"R:R {policy.take_profit_points:.0f}/{policy.stop_points[0]:.0f} pts "
+              f"(break-even win rate ~{100.0 * policy.stop_points[0] / (policy.stop_points[0] + policy.take_profit_points):.0f}%)")
     # The terminal may still be starting, or sitting on its login dialog. This
     # retries instead of exiting: an exit would restart the container in a loop
     # and bury the real reason in the log.
@@ -1061,6 +1101,23 @@ def main() -> int:
                 continue
             store.data["logged_hold"] = ""
             point = float(info.point)
+            # the two entry-only cost guards: the tightest spread of the last
+            # half hour sets a moving floor (spread floor + buffer), and the
+            # rollover minutes around the server's own midnight are skipped
+            # because HFM's spread spikes there. Neither holds a stop, a
+            # breakeven snap or a basket bank — those run above, ungated.
+            spread_now = (float(tick.ask) - float(tick.bid)) / point
+            spread_min = float(store.data.get("spread_min_points") or 0)
+            if not spread_min or spread_now < spread_min \
+                    or time.time() - float(store.data.get("spread_min_at") or 0) > policy.spread_window_seconds:
+                store.data["spread_min_points"] = round(spread_now, 1)
+                store.data["spread_min_at"] = time.time()
+                spread_min = spread_now
+            spread_tight = spread_now <= spread_min + policy.adaptive_spread_buffer
+            server_hour = (int(float(getattr(tick, "time", 0) or 0)) % 86400) / 3600.0
+            in_rollover = policy.rollover_block_minutes > 0 and (
+                server_hour >= 24.0 - policy.rollover_block_minutes / 60.0
+                or server_hour < policy.rollover_block_minutes / 60.0)
             since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
             on_cooldown = bool(policy.entry_cooldown_seconds) \
                 and since_trade < policy.entry_cooldown_seconds
@@ -1083,6 +1140,13 @@ def main() -> int:
                     log("wa", f"entries held — {why} · basket +{basket:.2f} USC")
             elif on_cooldown:
                 store.data["decision"] = {"side": decision["side"], "reason": "ENTRY_COOLDOWN"}
+            elif in_rollover or not spread_tight:
+                why = (f"rollover at server hour {server_hour:.2f}" if in_rollover else
+                       f"spread {spread_now:.0f} pts above the floor {spread_min:.0f}"
+                       f"+{policy.adaptive_spread_buffer:.0f}")
+                if store.data.get("logged_book") != why:
+                    store.data["logged_book"] = why
+                    log("wa", f"entries held — {why} · the cost guards wait for a cheaper fill")
             else:
                 store.data["logged_book"] = ""
                 # THE BRAIN IS THE DECISION MAKER: when it answered this cycle,

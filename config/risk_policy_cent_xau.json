@@ -53,12 +53,15 @@
   },
   "guards": {
     "max_spread_points": 48,
-    "hard_stop_points": { "min": 115, "max": 115 },
-    "take_profit_points": { "min": 55, "max": 55 },
+    "adaptive_spread_buffer_points": 6,
+    "spread_window_seconds": 1800,
+    "rollover_block_minutes": 15,
+    "hard_stop_points": { "min": 90, "max": 90 },
+    "take_profit_points": { "min": 70, "max": 70 },
     "breakeven_at_points": 25,
     "breakeven_offset_points": 5,
-    "trailing_start_points": 35,
-    "trailing_distance_points": 25,
+    "trailing_start_points": 45,
+    "trailing_distance_points": 30,
     "basket_target_usc": "0.90",
     "basket_giveback_usc": "0.30",
     "intrabar_seconds": 15,
@@ -74,6 +77,6 @@
   },
   "promotion": {
     "status": "OPERATOR_ARMED — NO TRACK RECORD",
-    "evidence": "The operator's high-frequency micro-profit mode, 2026-12-08: two 0.01-lot shots fire immediately on a momentum signal, 15 points apart, then positions 3-10 pyramid every 15 points once the first two sit at breakeven (SL snapped to entry+5 at +25 points floating). Take profit 55 points (0.55 USC at contract 1.0), hard stop 115 points (1.15 USC), a 48-point spread guard so the normal 34-40 point spread rarely blocks an entry, 120 trades a day, a 5-second lull between orders and a 20-second cooldown after a loss. The basket quick-bank closes the whole book at +0.90 USC of floating profit once it gives back 0.30 USC from its peak. THE STREAK OBJECTIVE: the bot aims at five profitable closes in a row, however small — while the streak lives it presses the same high-probability continuation; when a loss breaks it, entries wait for the AI's confidence >= 70 or a bounce / a body of at least 0.5 before a new one starts. The AI brain reads every M1 close and, while positions are open, every 15 seconds, at confidence >= 60, equally for BUY and SELL; after two stops on one side it is told to prefer the reversal. A 55-point target against a 40-48 point spread is a thin edge and no profitability is claimed."
+    "evidence": "The operator's high-frequency micro-profit mode, 2026-12-08, and the expectancy work that answers 'however it takes, it must profit': the old 55-point target against a 115-point stop needed a 68% win rate just to break even, so the book is re-shaped to 70-point targets against 90-point stops (a 56% break-even win rate), still 0.01 lot a position. The spread is the biggest cost, so entries are gated twice: the fixed 48-point cap, and an adaptive floor — the tightest spread of the last 30 minutes plus 6 points — plus a full entry block across the 15 minutes around the broker-server rollover, where HFM's spread spikes. The day's own results (closes, win rate, average win and loss) are fed to the AI brain with an instruction to tighten to confidence >= 70 when the day is net-negative and to press when it is net-positive. The streak objective stands: five profitable closes in a row, however small; the brain leads every decision at confidence >= 60; a broken streak waits for confidence >= 70 or a bounce / body >= 0.50. No configuration guarantees a profit and none is claimed; these are the changes that move the arithmetic, not a promise."
   }
 }
