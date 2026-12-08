@@ -16,7 +16,7 @@
     <div class="boot__reticle" aria-hidden="true"></div>
     <div class="boot__head">
       <div class="boot__mark">REYBOT</div>
-      <div class="boot__sub">NEXT-GEN QUANTITATIVE INTELLIGENCE HUD · PAPER ONLY · LIVE DISABLED</div>
+      <div class="boot__sub">NEXT-GEN QUANTITATIVE INTELLIGENCE HUD · MT5 CENT EXECUTION HOST</div>
     </div>
     <div id="bootlog" class="boot__log" role="log" aria-live="polite"></div>
     <div class="boot__telemetry">
@@ -50,6 +50,7 @@
       <button class="chip" id="paletteBtn" type="button" title="Command palette (Cmd/Ctrl+K)">⌘K</button>
       <span class="mbar__clock" id="clock">--:--:-- UTC</span>
       <button class="chip" id="envBtn" type="button" title="Execution environment: paper only, live execution disabled">PAPER</button>
+      <button class="chip" id="fullBtn" type="button" title="Fullscreen — hides the browser bars">⛶ FULL</button>
       <button class="chip chip--danger" id="killBtn" type="button" title="Kill switch — halt all new orders and cancel working orders">KILL</button>
     </div>
   </header>
@@ -164,6 +165,25 @@
   <div class="modal__box" id="modalBox"></div>
 </div>
 
+<script>
+  /* page fullscreen: the Fullscreen API is all a browser can give; the rest
+     (chrome hiding) comes from "Add to home screen" in the browser menu */
+  (function () {
+    var btn = document.getElementById('fullBtn');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var root = document.documentElement;
+      if (!document.fullscreenElement) {
+        root.requestFullscreen && root.requestFullscreen();
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(function () {});
+        }
+      } else {
+        document.exitFullscreen && document.exitFullscreen();
+      }
+    });
+  })();
+</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
