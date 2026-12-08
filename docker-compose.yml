@@ -9,7 +9,9 @@ services:
     environment:
       PORT: "8080"
       REYBOT_STATE_DIR: /app/state
-      REYBOT_RUNTIME: ACTIVE
+      # everything is focused on the live MT5 host: the paper engine stays
+      # parked (READ_ONLY serves telemetry and the AI brain, trades nothing)
+      REYBOT_RUNTIME: READ_ONLY
       REYBOT_POLICY_PATH: /app/config/risk_policy_micro.json
       # the Binance Spot testnet is switched off: the MT5 host on the Windows
       # guest is the only execution host, and spotMode() refuses any signed

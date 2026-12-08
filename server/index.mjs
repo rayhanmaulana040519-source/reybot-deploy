@@ -456,6 +456,10 @@ const server = createServer((req, res) => {
       return;
     }
     if (!isLoopback(req)) { sendJSON(res, 403, { error: 'LOOPBACK_ONLY' }); return; }
+    if (spotMode(process.env).mode !== 'TESTNET') {
+      sendJSON(res, 410, { error: 'TESTNET_DISABLED', note: 'THE MT5 HOST IS THE ONLY EXECUTION PATH' });
+      return;
+    }
     spotTestnetAccount(process.env, fetch, clock.nowMs()).then((out) => {
       sendJSON(res, out.ok ? 200 : 400, out);
     }).catch(() => sendJSON(res, 500, { ok: false, reason: 'ADAPTER_ERROR' }));
@@ -464,6 +468,10 @@ const server = createServer((req, res) => {
   if (pathname === '/api/exchange/order') {
     if (req.method !== 'POST') { sendJSON(res, 405, { error: 'METHOD_NOT_ALLOWED' }); return; }
     if (!isLoopback(req)) { sendJSON(res, 403, { error: 'LOOPBACK_ONLY' }); return; }
+    if (spotMode(process.env).mode !== 'TESTNET') {
+      sendJSON(res, 410, { error: 'TESTNET_DISABLED', note: 'THE MT5 HOST IS THE ONLY EXECUTION PATH' });
+      return;
+    }
     readJSON(req).then((body) => spotTestnetOrder(body, process.env, fetch, clock.nowMs()))
       .then((out) => sendJSON(res, out.ok ? 200 : 400, out))
       .catch(() => sendJSON(res, 400, { ok: false, reason: 'INVALID_REQUEST' }));

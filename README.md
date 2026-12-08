@@ -1,5 +1,14 @@
 # REYBOT — Next-Gen Quantitative Intelligence HUD Terminal
 
+> **Execution focus (operator decision, 2026-12-08):** the only execution host
+> is the **live MT5 cent account on HFM (XAUUSDc)**, driven by
+> `src/execution/mt5_adapter.py` in the Windows guest with the AI candle brain
+> (`server/brain.mjs`). The Binance Spot testnet path is switched off
+> (`EXECUTION_MODE=PAPER_ONLY`, no `EXCHANGE_VENUE`; the `/api/exchange/*`
+> endpoints answer 410 `TESTNET_DISABLED`), and the 24/7 paper runtime runs
+> parked (`REYBOT_RUNTIME=READ_ONLY`) — it serves telemetry only and places
+> no trades.
+
 REYBOT is the terminal's user-facing brand. Its internal identifiers keep their
 historical `axon-*` names (`docs/AXON_STATE.json`, the
 `axon-micro-300k-idr-v1` policy id, the storage keys and `window.AXON_API`) so
