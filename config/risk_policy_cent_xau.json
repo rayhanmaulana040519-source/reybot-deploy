@@ -4,7 +4,7 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "XAU Grid Basket v1.11 on the HFM cent account, amended by the operator: every grid layer carries its own stop loss (800 points = 8.00 USC per 0.01 layer), so a runaway cycle is cut layer by layer before the drawdown guard has to fire. Every figure in USC unless it says points or lots; the arithmetic is measured (contract 1.0, so 0.01 lot is 0.01 oz and one point is 0.01 USC). There is no per-position take profit: the cycle is closed by the Basket Take Profit, the Basket Trailing and the Drawdown Guard only. The known cost of the design is accepted in writing: ten layers 80 points apart can draw the basket down to roughly -36 USC even with the per-layer stops, and a strong one-way run can reach the 20% drawdown cut (~108 USC from the equity peak). The 25% equity-floor auto-disarm and the daily loss cap remain the last lines of defence.",
+  "note": "Aggressive High-Frequency Micro-Profit on the HFM cent account, per the operator's recalibration order 2026-12-09: per-candle M1 execution, up to ten 0.01-lot positions with the first two firing immediately and positions 3-10 pyramiding 15 points apart once the first two sit at breakeven, take profit 55 points, hard stop 115 points, breakeven at +25 points to entry+5, spread guard 48, basket quick-bank at +0.90 USC, AI brain advisory on every M1 close and every 15 seconds intrabar, cooldowns 10/20 seconds and an 80-trade day cap. Honest note: the M1 family lost out-of-sample in the 515-day backtest, so this book is deployed on the operator's order and watched — the M15 books (247c and EURc) keep the out-of-sample-positive configurations. The 25% equity-floor auto-disarm remains the last line of defence.",
   "account": {
     "reference_equity_usc": "543.0",
     "approx_idr_reference": "88300",
@@ -19,54 +19,67 @@
     "deviation_points": 20
   },
   "strategy": {
-    "mode": "GRID_BASKET",
-    "version": "XAU Grid Basket v1.11",
-    "direction": "BOTH",
+    "mode": "PREDICT",
+    "timeframes": ["1m", "5m"],
+    "style": "AGGRESSIVE_HIGH_FREQUENCY_MICRO_PROFIT",
+    "entry": "TWO_SIDED_M1_TREND_OR_BOUNCE",
     "entry_timeframe": "1m",
-    "ema_fast": 15,
-    "ema_slow": 40,
-    "rsi_period": 14,
-    "rsi_buy_min": 45,
-    "rsi_buy_max": 72,
-    "rsi_sell_min": 28,
-    "rsi_sell_max": 55,
-    "operating_hours_server": [1, 23],
-    "close_on_opposite_candle": false
+    "hold_limit_seconds": 900,
+    "min_atr_points": 12,
+    "m1_fast_ema": 9,
+    "m5_fast_ema": 9,
+    "m5_min_slope_points": 0,
+    "min_body_ratio": 0.3,
+    "rsi_period": 7,
+    "rsi_overbought": 85,
+    "rsi_oversold": 15,
+    "rsi_bounce_buy_max": 32,
+    "rsi_bounce_sell_min": 68,
+    "min_rejection_wick": 0.5,
+    "candle_flip_exit": true,
+    "candle_flip_max_profit_usc": 0,
+    "close_on_opposite_candle": false,
+    "require_spread_ok": true
   },
-  "grid": {
-    "max_orders": 10,
-    "grid_step_points": 80,
-    "min_seconds_between": 15,
-    "rsi_buy_layer_min": 22,
-    "rsi_sell_layer_max": 78,
-    "layer_sl_points": 800
+  "objective": {
+    "target_streak": 5,
+    "rebuild_confidence": 70,
+    "rebuild_body_ratio": 0.5
   },
-  "basket": {
-    "tp_per_001": 0.5,
-    "trail_arm_multiple": 1.5,
-    "trail_giveback_pct": 65
-  },
-  "lot_ladder": {
-    "start_lot": 0.01,
-    "max_lot_per_order": 0.05,
-    "lot_multiplier": 1.0,
-    "balance_step_for_lot": 40
+  "pyramiding": {
+    "enabled": true,
+    "max_positions": 10,
+    "min_distance_points": 15,
+    "max_unprotected_positions": 2,
+    "require_first_in_profit": false
   },
   "guards": {
-    "max_spread_points": 55,
-    "min_free_margin_pct": 300,
-    "max_drawdown_pct": 20,
-    "drawdown_cooldown_seconds": 2700,
-    "equity_floor_pct": 25,
+    "max_spread_points": 48,
+    "adaptive_spread_buffer_points": 6,
+    "spread_window_seconds": 1800,
+    "rollover_block_minutes": 15,
+    "hard_stop_points": { "min": 115, "max": 115 },
+    "take_profit_points": { "min": 55, "max": 55 },
+    "breakeven_at_points": 25,
+    "breakeven_offset_points": 5,
+    "trailing_start_points": 45,
+    "trailing_distance_points": 30,
+    "basket_target_usc": "0.90",
+    "basket_giveback_usc": "0.30",
+    "intrabar_seconds": 15,
     "daily_loss_cap_usc": "160.0",
+    "equity_floor_pct": 25,
+    "max_trades_per_day": 80,
+    "cooldown_between_entries_seconds": 10,
+    "cooldown_after_loss_seconds": 20,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
-    "note": "HFM cent spread is the only cost modelled; the measured spread on XAUUSDc is 34-40 points and no commission is assumed.",
+    "note": "HFM cent spread is the only cost modelled here; the measured spread on XAUUSDc is 34-40 points and no commission is assumed.",
     "assumed_spread_points": 36
   },
   "promotion": {
-    "status": "OPERATOR DESIGNED — GRID BASKET, NO TRACK RECORD",
-    "evidence": "The operator specified this system line by line on 2026-12-09 and ordered it deployed: flat 0.01-lot layers, at most 10 per cycle, 80 points apart, no per-position stop or target, basket TP at 0.50 USC per 0.01 lot, basket trailing armed at 1.5x target and locked at 65% of peak, spread guard 55, free-margin check 300%, and a 20% drawdown cut with a 45-minute cooldown. Unlike the promoted M15 family (out-of-sample positive over 515 days), this grid design has NO backtest: grid-and-average systems are known to carry deep drawdowns in strong one-way trends, and the protection against that here is the 20% drawdown cut (worst case per cycle on the order of 100 USC) plus the 25% equity floor auto-disarm behind it. It is deployed on the operator's order to be watched, not on evidence."
+    "status": "OPERATOR ORDER — HIGH-FREQUENCY MODE, NO TRACK RECORD AT THESE SETTINGS",
+    "evidence": "Deployed 2026-12-09 on the operator's explicit recalibration order: per-candle M1 execution with the AI brain reading every M1 close and every 15 seconds intrabar at confidence >= 60, two-sided (trend against EMA9 + fast RSI(7) bounce 32/68), body floor 0.30, take profit 55 points (0.55 USC), hard stop 115 points (1.15 USC), breakeven at +25 to entry+5, spread guard 48 with an adaptive floor, two immediate shots and up to ten positions, basket quick-bank at +0.90 USC, cooldowns 10/20 seconds and 80 trades a day. Stated plainly for the record: the 515-day out-of-sample backtest showed every M1-family configuration losing to the spread, while the M15 family (books 2 and 3, unchanged) is the one that measured positive. This book is therefore deployed on the operator's order and watched against a 30-trade checkpoint; no profitability is claimed."
   }
 }
