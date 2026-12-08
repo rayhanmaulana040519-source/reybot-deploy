@@ -1,0 +1,30 @@
+{
+ "generated_at": "2026-12-08T13:27:32Z",
+ "family": "strong-candle, tight-spread, session-filtered, one position",
+ "max_spread_points": 36,
+ "combos": 192,
+ "survivor_rule": ">= 40 trades, total net > 0, out-of-sample net > 0, PF >= 1.15",
+ "survivors": [],
+ "best_by_oos_when_no_survivor": [
+  {
+   "min_body": 0.5, "tp": 120, "sl": 90, "breakeven": 25, "session_hours": "9-21", "min_atr": 20, "slope_gate": true,
+   "total": {"trades": 150, "net": -59.86, "pf": 0.429, "win_rate": 35.3, "wins": 53, "losses": 97, "max_dd_usc": 65.84, "trades_per_day": 10.0},
+   "oos": {"trades": 75, "net": -17.84, "pf": 0.601, "win_rate": 42.7, "wins": 32, "losses": 43, "max_dd_usc": 24.78, "trades_per_day": 9.4}
+  },
+  {
+   "min_body": 0.5, "tp": 120, "sl": 90, "breakeven": 25, "session_hours": "9-21", "min_atr": 35, "slope_gate": true,
+   "total": {"trades": 150, "net": -59.86, "pf": 0.429, "win_rate": 35.3, "wins": 53, "losses": 97, "max_dd_usc": 65.84, "trades_per_day": 10.0},
+   "oos": {"trades": 75, "net": -17.84, "pf": 0.601, "win_rate": 42.7, "wins": 32, "losses": 43, "max_dd_usc": 24.78, "trades_per_day": 9.4}
+  },
+  {
+   "min_body": 0.5, "tp": 120, "sl": 90, "breakeven": 50, "session_hours": "9-21", "min_atr": 20, "slope_gate": true,
+   "total": {"trades": 150, "net": -61.29, "pf": 0.423, "win_rate": 35.3, "wins": 53, "losses": 97, "max_dd_usc": 67.27, "trades_per_day": 10.0},
+   "oos": {"trades": 75, "net": -17.84, "pf": 0.601, "win_rate": 42.7, "wins": 32, "losses": 43, "max_dd_usc": 24.78, "trades_per_day": 9.4}
+  },
+  {
+   "min_body": 0.65, "tp": 120, "sl": 90, "breakeven": 25, "session_hours": "7-23", "min_atr": 20, "slope_gate": true,
+   "total": {"trades": 150, "net": -47.36, "pf": 0.51, "win_rate": 38.7, "wins": 58, "losses": 92, "max_dd_usc": 56.4, "trades_per_day": 10.0},
+   "oos": {"trades": 75, "net": -21.79, "pf": 0.544, "win_rate": 41.3, "wins": 31, "losses": 44, "max_dd_usc": 29.97, "trades_per_day": 9.4}
+  }
+ ]
+}

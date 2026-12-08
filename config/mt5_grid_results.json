@@ -1,0 +1,38 @@
+{
+ "generated_at": "2026-12-08T13:25:26Z",
+ "data": {
+  "bars": 20000,
+  "source": "HFM terminal XAUUSDc M1, real per-bar spreads",
+  "note": "single-position replay of the live predictor and exits; the multi-position book scales results, not the win rate"
+ },
+ "combos": 192,
+ "survivor_rule": ">= 60 trades, total net > 0, OUT-OF-SAMPLE (later half) net > 0, PF >= 1.15",
+ "survivors": [],
+ "best_by_oos_when_no_survivor": [
+  {
+   "tp": 120, "sl": 90, "breakeven": 25, "min_body": 0.3, "bounce_rsi": "35/65", "slope_gate": false,
+   "total": {"trades": 755, "net": -307.05, "pf": 0.415, "win_rate": 34.8, "wins": 263, "losses": 492, "max_dd_usc": 311.18, "trades_per_day": 47.2},
+   "oos": {"trades": 378, "net": -147.45, "pf": 0.428, "win_rate": 35.2, "wins": 133, "losses": 245, "max_dd_usc": 148.31, "trades_per_day": 47.2}
+  },
+  {
+   "tp": 120, "sl": 60, "breakeven": 25, "min_body": 0.3, "bounce_rsi": "35/65", "slope_gate": false,
+   "total": {"trades": 753, "net": -324.51, "pf": 0.336, "win_rate": 26.4, "wins": 199, "losses": 554, "max_dd_usc": 326.11, "trades_per_day": 47.1},
+   "oos": {"trades": 377, "net": -147.93, "pf": 0.372, "win_rate": 28.4, "wins": 107, "losses": 270, "max_dd_usc": 148.42, "trades_per_day": 47.1}
+  },
+  {
+   "tp": 120, "sl": 120, "breakeven": 25, "min_body": 0.2, "bounce_rsi": "30/70", "slope_gate": true,
+   "total": {"trades": 752, "net": -312.94, "pf": 0.43, "win_rate": 38.2, "wins": 287, "losses": 465, "max_dd_usc": 312.94, "trades_per_day": 47.0},
+   "oos": {"trades": 376, "net": -149.67, "pf": 0.445, "win_rate": 39.4, "wins": 148, "losses": 228, "max_dd_usc": 151.1, "trades_per_day": 47.0}
+  },
+  {
+   "tp": 120, "sl": 90, "breakeven": 25, "min_body": 0.3, "bounce_rsi": "30/70", "slope_gate": false,
+   "total": {"trades": 755, "net": -306.93, "pf": 0.414, "win_rate": 35.0, "wins": 264, "losses": 491, "max_dd_usc": 310.2, "trades_per_day": 47.2},
+   "oos": {"trades": 378, "net": -150.99, "pf": 0.414, "win_rate": 34.7, "wins": 131, "losses": 247, "max_dd_usc": 151.56, "trades_per_day": 47.2}
+  },
+  {
+   "tp": 120, "sl": 90, "breakeven": 25, "min_body": 0.2, "bounce_rsi": "30/70", "slope_gate": false,
+   "total": {"trades": 752, "net": -316.2, "pf": 0.405, "win_rate": 34.6, "wins": 260, "losses": 492, "max_dd_usc": 316.2, "trades_per_day": 47.0},
+   "oos": {"trades": 376, "net": -151.03, "pf": 0.427, "win_rate": 36.4, "wins": 137, "losses": 239, "max_dd_usc": 151.51, "trades_per_day": 47.0}
+  }
+ ]
+}
