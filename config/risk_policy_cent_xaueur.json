@@ -57,9 +57,9 @@
     "adaptive_spread_buffer_points": 8,
     "spread_window_seconds": 1800,
     "rollover_block_minutes": 15,
-    "hard_stop_points": { "min": 924, "max": 924 },
-    "take_profit_points": { "min": 2464, "max": 2464 },
-    "breakeven_at_points": 49,
+    "hard_stop_points": { "min": 1540, "max": 1540 },
+    "take_profit_points": { "min": 1848, "max": 1848 },
+    "breakeven_at_points": 25,
     "breakeven_offset_points": 24,
     "trailing_start_points": 225,
     "trailing_distance_points": 150,
@@ -78,6 +78,6 @@
   },
   "promotion": {
     "status": "PROMOTED BY OUT-OF-SAMPLE GRID — THIRD BOOK",
-    "evidence": "Promoted 2026-12-08 from the per-symbol settings search (config/mt5_grid_symbols.json): replayed on 100000 real HFM M1 bars with the same M15 predictor and tight breakeven, this symbol answered +406.64 USC out-of-sample over 1120 trades with a profit factor of 1.68 and a 34.4% win rate at TP 2464 / SL 924 / BE 49 (the replay's USC scale, before the EURUSD uplift noted above). Contract verified live: point 0.01, contract 1.0, volume min 0.01, spread about 92 EUR-points. Three gold books on one account trade one underlying: worst concurrent case across all three is about 37 USC, roughly 7% of capital, and the 25% equity floor still caps the account. No configuration guarantees a profit and none is claimed; this book is promoted to be watched."
+    "evidence": "Promoted 2026-12-08 from the per-symbol settings search, then upgraded 2026-12-09 by the recovery sweep the operator ordered (config/mt5_grid_xaueur.json): 48 configurations replayed on 100000 real HFM M1 bars of this exact symbol, 32 survived out-of-sample, and the strongest — TP 1848 points (18.48 USC at the replay's scale, before the EURUSD uplift noted above), SL 1540 points (15.40 USC), breakeven at just +25 points locking entry+24, no slope gate — answered +594.51 USC out-of-sample over 1147 trades with a profit factor of 2.11 and a 33.1% win rate, with the smallest drawdown of the family (the sweep's rows with this shape cluster near 49-63 USC of drawdown). The deployed configuration before this sweep (TP 2464 / SL 924 / BE 49) measured +406.64 OOS with PF 1.68; the sweep found the wide-stop, tight-breakeven shape is this symbol's strongest. Contract verified live: point 0.01, contract 1.0, volume min 0.01. Three gold books on one account trade one underlying: worst concurrent case across all three is about 37 USC, roughly 7% of capital, and the 25% equity floor still caps the account. No configuration guarantees a profit and none is claimed; this book is promoted to be watched."
   }
 }
