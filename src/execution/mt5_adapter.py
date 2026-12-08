@@ -22,6 +22,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# The candle prediction engine lives in src/strategy and is copied beside this
+# adapter for the guest, so it is found either way: next to this file, or one
+# level up in src/strategy.
+for _strategy_dir in (Path(__file__).resolve().parent,
+                      Path(__file__).resolve().parent.parent / "strategy"):
+    if (_strategy_dir / "candle_prediction.py").exists():
+        sys.path.insert(0, str(_strategy_dir))
+        break
+from candle_prediction import can_pyramid, predict  # noqa: E402
+
 try:  # the official package exists inside the Wine container
     import MetaTrader5 as mt5  # type: ignore
 except Exception:  # pragma: no cover - the VPS image
@@ -104,50 +114,63 @@ class Policy:
 
     @property
     def max_positions(self) -> int:
-        return int(self.raw.get("account", {}).get("max_open_positions", 1))
+        return int(self.raw.get("account", {}).get("max_open_positions", 3))
+
+    @property
+    def max_total_lots(self) -> float:
+        return float(self.raw.get("account", {}).get("max_total_lots", 0.03))
 
     @property
     def max_spread_points(self) -> float:
-        return float(self.raw.get("guards", {}).get("max_spread_points", 40))
+        return float(self.raw.get("guards", {}).get("max_spread_points", 45))
 
     @property
     def stop_points(self) -> tuple[float, float]:
         g = self.raw.get("guards", {}).get("hard_stop_points", {})
-        return float(g.get("min", 75)), float(g.get("max", 100))
+        return float(g.get("min", 220)), float(g.get("max", 220))
+
+    @property
+    def take_profit_range(self) -> tuple[float, float]:
+        """The target is a band, not a number: the adapter aims inside it."""
+        g = self.raw.get("guards", {}).get("take_profit_points", {})
+        if isinstance(g, (int, float)):
+            return float(g), float(g)
+        return float(g.get("min", 380)), float(g.get("max", 450))
 
     @property
     def take_profit_points(self) -> float:
-        """The target in points: the reward side of the trade, independent of the
-        stop, so a tight stop is never also a tight target."""
-        return float(self.raw.get("guards", {}).get("take_profit_points", 300))
+        """The middle of the target band, so a stop and a target never differ by
+        accident when only one of them is written."""
+        low, high = self.take_profit_range
+        return (low + high) / 2.0
 
     @property
     def breakeven_points(self) -> float:
-        return float(self.raw.get("guards", {}).get("breakeven_at_points", 80))
+        return float(self.raw.get("guards", {}).get("breakeven_at_points", 120))
 
     @property
     def breakeven_offset(self) -> float:
-        return float(self.raw.get("guards", {}).get("breakeven_offset_points", 5))
+        return float(self.raw.get("guards", {}).get("breakeven_offset_points", 15))
 
     @property
     def trail_start(self) -> float:
-        return float(self.raw.get("guards", {}).get("trailing_start_points", 100))
+        return float(self.raw.get("guards", {}).get("trailing_start_points", 200))
 
     @property
     def trail_distance(self) -> float:
-        return float(self.raw.get("guards", {}).get("trailing_distance_points", 80))
+        return float(self.raw.get("guards", {}).get("trailing_distance_points", 100))
 
     @property
     def daily_loss_cap(self) -> float:
-        return float(self.raw.get("guards", {}).get("daily_loss_cap_usc", 180))
+        return float(self.raw.get("guards", {}).get("daily_loss_cap_usc", 160))
 
     @property
     def max_trades_per_day(self) -> int:
-        return int(self.raw.get("guards", {}).get("max_trades_per_day", 12))
+        return int(self.raw.get("guards", {}).get("max_trades_per_day", 20))
 
     @property
     def cooldown_seconds(self) -> int:
-        return int(self.raw.get("guards", {}).get("cooldown_after_loss_seconds", 600))
+        return int(self.raw.get("guards", {}).get("cooldown_after_loss_seconds", 240))
 
     @property
     def hold_limit(self) -> int:
@@ -158,6 +181,19 @@ class Policy:
         """How many 1m bars make the range the entry breaks: a shorter range
         is the aggressive setting, because it breaks more often."""
         return int(self.raw.get("strategy", {}).get("breakout_bars", 10))
+
+    @property
+    def strategy_cfg(self) -> dict[str, Any]:
+        """The candle prediction rules, read straight from this document."""
+        return dict(self.raw.get("strategy", {}))
+
+    @property
+    def pyramid_cfg(self) -> dict[str, Any]:
+        return dict(self.raw.get("pyramiding", {}))
+
+    @property
+    def close_on_reversal(self) -> bool:
+        return bool(self.raw.get("strategy", {}).get("close_on_opposite_candle", True))
 
     @property
     def stale_tick_seconds(self) -> int:
@@ -173,10 +209,12 @@ def load_policy() -> Policy:
         raise SystemExit("MT5 POLICY ID MISMATCH")
     if raw.get("symbol") != SYMBOL:
         raise SystemExit("MT5 POLICY SYMBOL MISMATCH")
-    if float(raw.get("account", {}).get("max_open_positions", 0)) > 1:
-        raise SystemExit("MT5 POLICY MUST CAP ONE POSITION")
+    if float(raw.get("account", {}).get("max_open_positions", 0)) > 3:
+        raise SystemExit("MT5 POLICY MUST CAP THREE POSITIONS")
     if float(raw.get("position", {}).get("max_lots", 0)) > 0.01:
-        raise SystemExit("MT5 POLICY MUST CAP 0.01 LOTS")
+        raise SystemExit("MT5 POLICY MUST CAP 0.01 LOTS PER POSITION")
+    if float(raw.get("account", {}).get("max_total_lots", 0)) > 0.03:
+        raise SystemExit("MT5 POLICY MUST CAP 0.03 LOTS IN TOTAL")
     return Policy(raw)
 
 
@@ -466,27 +504,18 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         log("wa", f"close refused on {position.ticket} — {getattr(res, 'retcode', 'none')}")
 
 
-def momentum_signal(policy: Policy) -> str | None:
-    """A 1m breakout of the last `breakout_bars` closes, or None."""
+def candle_decision(policy: Policy) -> dict[str, Any]:
+    """The candle prediction engine's answer for the next M1 candle.
+
+    M1 is read for the entry and M5 for the trend, so the engine needs about
+    thirty M5 candles and a few more M1 candles than its own range."""
     span = max(6, policy.breakout_bars)
-    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, span + 20)
-    if rates is None or len(rates) < span + 5:
-        return None
-    highs = [float(r["high"]) for r in rates]
-    lows = [float(r["low"]) for r in rates]
-    closes = [float(r["close"]) for r in rates]
-    last = closes[-1]
-    prior_high = max(highs[-(span + 1):-1])
-    prior_low = min(lows[-(span + 1):-1])
-    atr = sum(highs[i] - lows[i] for i in range(-14, 0)) / 14.0
+    m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, span + 30)
+    m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 60)
     info = MT5.symbol_info(policy.symbol)
-    if not info or atr / float(info.point) < float(policy.raw.get("strategy", {}).get("min_atr_points", 12)):
-        return None
-    if last > prior_high:
-        return "BUY"
-    if last < prior_low:
-        return "SELL"
-    return None
+    if m1 is None or m5 is None or info is None:
+        return {"side": None, "reason": "NO_RATES", "quality": {}}
+    return predict(list(m1), list(m5), float(info.point), policy.strategy_cfg, policy.pyramid_cfg)
 
 
 def fill_modes(info: Any) -> list[int]:
@@ -505,7 +534,25 @@ def fill_modes(info: Any) -> list[int]:
     return modes
 
 
-def open_order(policy: Policy, side: str, store: Store) -> None:
+def open_book(policy: Policy) -> list[dict[str, Any]]:
+    """The open positions as plain rows the pyramid rule can read, oldest first."""
+    rows: list[dict[str, Any]] = []
+    for p in MT5.positions_get(symbol=policy.symbol) or []:
+        rows.append({
+            "ticket": int(p.ticket),
+            "side": "BUY" if p.type == 0 else "SELL",
+            "volume": float(p.volume),
+            "open": float(p.price_open),
+            "sl": float(p.sl),
+            "tp": float(p.tp),
+            "profit": float(p.profit),
+            "time": float(getattr(p, "time", 0) or 0),
+        })
+    return sorted(rows, key=lambda row: row["time"])
+
+
+def open_order(policy: Policy, side: str, store: Store,
+               decision: dict[str, Any] | None = None, pyramid: bool = False) -> None:
     info = MT5.symbol_info(policy.symbol)
     tick = MT5.symbol_info_tick(policy.symbol)
     if not info or not tick:
@@ -517,8 +564,9 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
         log("wa", "account does not allow trading — no order sent")
         return
     point = float(info.point)
-    stop_points = min(max(policy.stop_points[0], 75.0), policy.stop_points[1])
-    target_points = policy.take_profit_points
+    stop_points = min(max(policy.stop_points[0], 220.0), policy.stop_points[1])
+    low, high = policy.take_profit_range
+    target_points = min(max(policy.take_profit_points, low), high)
     is_buy = side == "BUY"
     price = float(tick.ask if is_buy else tick.bid)
     sl = price - stop_points * point if is_buy else price + stop_points * point
@@ -552,11 +600,17 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
     store.data["trades_today"] = int(store.data.get("trades_today", 0)) + 1
     store.data["last_trade_at"] = time.time()
     store.save()
-    log("ok", f"{side} {policy.lots} {policy.symbol} at {price} · "
-              f"SL {stop_points:.0f} pts · TP {target_points:.0f} pts")
+    quality = (decision or {}).get("quality") or {}
+    log("ok", f"{'PYRAMID ' if pyramid else ''}{side} {policy.lots} {policy.symbol} at {price} · "
+              f"SL {stop_points:.0f} pts · TP {target_points:.0f} pts · "
+              f"{ (decision or {}).get('reason', 'MANUAL') } · "
+              f"body {quality.get('body_ratio', 0):.2f} · rsi {quality.get('rsi', 0):.0f} · "
+              f"m5 {quality.get('trend', '?')} · atr {quality.get('atr_points', 0):.0f} pts")
     send_telegram(
-        f"<b>REYBOT · MT5 OPEN</b>\n{policy.symbol} · {side} {policy.lots} lot\n"
+        f"<b>REYBOT · MT5 OPEN{' · PYRAMID' if pyramid else ''}</b>\n"
+        f"{policy.symbol} · {side} {policy.lots} lot\n"
         f"entry {price:.2f} · SL {stop_points:.0f} pts · TP {target_points:.0f} pts\n"
+        f"{(decision or {}).get('reason', 'MANUAL')} · M5 {quality.get('trend', '?')}\n"
         f"paper of record: LIVE CENT ACCOUNT"
     )
 
@@ -572,9 +626,23 @@ def main() -> int:
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
               f"live_armed={armed}")
     log("ok", f"risk · stop {policy.stop_points[0]:.0f}-{policy.stop_points[1]:.0f} pts · "
-              f"tp {policy.take_profit_points:.0f} pts · breakeven {policy.breakeven_points:.0f} pts · "
+              f"tp {policy.take_profit_range[0]:.0f}-{policy.take_profit_range[1]:.0f} pts · "
+              f"breakeven +{policy.breakeven_points:.0f} (SL entry+{policy.breakeven_offset:.0f}) · "
               f"trail {policy.trail_start:.0f}/{policy.trail_distance:.0f} pts · "
-              f"daily cap {policy.daily_loss_cap:.0f} USC")
+              f"spread ≤ {policy.max_spread_points:.0f} pts · daily cap {policy.daily_loss_cap:.0f} USC")
+    pyramid = policy.pyramid_cfg
+    log("ok", f"book · max {policy.max_positions} position(s) x {policy.lots} lot "
+              f"(max {policy.max_total_lots} lot) · pyramid "
+              f"{'ON' if pyramid.get('enabled', True) else 'OFF'} · "
+              f"{pyramid.get('min_distance_points', 70)} pts from the last entry · base in profit first")
+    cfg = policy.strategy_cfg
+    log("ok", f"predictor · M1 breakout of {policy.breakout_bars} bars · "
+              f"M5 EMA{cfg.get('m5_fast_ema', 9)}/{cfg.get('m5_slow_ema', 21)} trend · "
+              f"body >= {cfg.get('min_body_ratio', 0.45)} · "
+              f"RSI{cfg.get('rsi_period', 14)} {cfg.get('rsi_buy_min', 52)}/{cfg.get('rsi_sell_max', 48)} · "
+              f"push >= {cfg.get('min_push_ratio', 0.25)} · "
+              f"atr >= {cfg.get('min_atr_points', 12)} pts · "
+              f"reversal close {'ON' if policy.close_on_reversal else 'OFF'}")
     # The terminal may still be starting, or sitting on its login dialog. This
     # retries instead of exiting: an exit would restart the container in a loop
     # and bury the real reason in the log.
@@ -614,16 +682,41 @@ def main() -> int:
             reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
             if reasons:
                 store.data["last_error"] = ",".join(reasons)
+                store.data["decision"] = {"side": None, "reason": ",".join(reasons)}
                 store.save()
             else:
                 store.data["last_error"] = ""
                 manage_open(policy, store)
-                if not (MT5.positions_get(symbol=policy.symbol) or []):
-                    side = momentum_signal(policy)
-                    if side and armed:
-                        open_order(policy, side, store)
-                    elif side and not armed:
-                        log("wa", f"signal {side} held — MT5_LIVE_ARMED is not true")
+                book = open_book(policy)
+                decision = candle_decision(policy)
+                store.data["decision"] = decision
+                store.data["book_size"] = len(book)
+                if book and decision["side"] and decision["side"] != book[0]["side"] \
+                        and policy.close_on_reversal:
+                    # the reversible candle: the whole book leaves together, the
+                    # way the scalper says it should
+                    for position in MT5.positions_get(symbol=policy.symbol) or []:
+                        close_position(policy, position, "REVERSAL", store)
+                    log("ok", f"reversal close — {decision['reason']}")
+                    decision = candle_decision(policy)
+                elif decision["side"] and armed:
+                    if not book:
+                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                        open_order(policy, decision["side"], store, decision)
+                    else:
+                        allowed, why = can_pyramid(
+                            book, decision["side"],
+                            float(tick.ask if decision["side"] == "BUY" else tick.bid),
+                            float(info.point), policy.pyramid_cfg,
+                            float(store.data.get("last_entry_candle", 0) or 0),
+                        )
+                        if allowed:
+                            store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                            open_order(policy, decision["side"], store, decision, pyramid=True)
+                        elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                            log("ok", f"pyramid held on {decision['side']} — {why}")
+                elif decision["side"] and not armed:
+                    log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
             store.save()
         except Exception as exc:  # keep the loop alive, keep the reason visible
             store.data["last_error"] = redact(str(exc))

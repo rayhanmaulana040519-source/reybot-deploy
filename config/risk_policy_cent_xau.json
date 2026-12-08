@@ -4,12 +4,13 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "Cent account. Every figure below is in USC (US cent) unless it says points or lots. A live order leaves the adapter only when MT5_LIVE_ARMED is true AND this document validates; the spread, stop, breakeven and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
+  "note": "Cent account, every figure in USC unless it says points or lots. THE MONEY ARITHMETIC IS MEASURED, NOT ASSUMED: XAUUSDc on this server answers trade_contract_size 1.0, so 0.01 lot is 0.01 oz, one point (0.01 of price) is 0.01 USC, a 220-point stop is 2.2 USC and a 420-point target is 4.2 USC. A live order leaves only when MT5_LIVE_ARMED is true AND this document validates; the spread, candle-quality, trend, stop, breakeven, pyramid and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
   "account": {
     "reference_equity_usc": "543.0",
     "approx_idr_reference": "88300",
-    "max_open_positions": 1,
-    "allow_layering": false
+    "max_open_positions": 3,
+    "max_total_lots": "0.03",
+    "allow_layering": true
   },
   "position": {
     "fixed_lots": "0.01",
@@ -19,32 +20,47 @@
   },
   "strategy": {
     "timeframes": ["1m", "5m"],
-    "style": "MICRO_MOMENTUM_SCALP",
+    "style": "CANDLE_PREDICTOR_MULTI_TRANSACTION",
+    "entry": "M1_BREAKOUT_WITH_M5_TREND",
     "hold_limit_seconds": 900,
-    "entry": "BREAKOUT_OR_PULLBACK_RESUME",
     "breakout_bars": 10,
     "min_atr_points": 12,
+    "m5_fast_ema": 9,
+    "m5_slow_ema": 21,
+    "m5_min_slope_points": 0,
+    "min_body_ratio": 0.45,
+    "rsi_period": 14,
+    "rsi_buy_min": 52,
+    "rsi_sell_max": 48,
+    "min_push_ratio": 0.25,
+    "close_on_opposite_candle": true,
     "require_spread_ok": true
   },
+  "pyramiding": {
+    "enabled": true,
+    "max_positions": 3,
+    "min_distance_points": 70,
+    "require_first_in_profit": true
+  },
   "guards": {
-    "max_spread_points": 40,
-    "hard_stop_points": { "min": 75, "max": 100 },
-    "take_profit_points": 300,
-    "breakeven_at_points": 40,
-    "breakeven_offset_points": 3,
-    "trailing_start_points": 60,
-    "trailing_distance_points": 40,
-    "daily_loss_cap_usc": "180.0",
+    "max_spread_points": 45,
+    "hard_stop_points": { "min": 220, "max": 220 },
+    "take_profit_points": { "min": 380, "max": 450 },
+    "breakeven_at_points": 120,
+    "breakeven_offset_points": 15,
+    "trailing_start_points": 200,
+    "trailing_distance_points": 100,
+    "daily_loss_cap_usc": "160.0",
     "max_trades_per_day": 20,
     "cooldown_after_loss_seconds": 240,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
-    "note": "HFM cent spread is the cost model; no commission is assumed here.",
-    "assumed_spread_points": 25
+    "note": "HFM cent spread is the only cost modelled here; the measured spread on XAUUSDc is 34-40 points and no commission is assumed.",
+    "assumed_spread_points": 36
   },
   "promotion": {
     "status": "UNVERIFIED_EDGE",
-    "evidence": "NO DEMO OR LIVE TRACK RECORD EXISTS FOR THIS SYMBOL. The XAUUSDc scalper is deployed for supervised observation only; its profitability is not established and is not claimed."
+    "evidence": "NO DEMO OR LIVE TRACK RECORD EXISTS FOR THIS SYMBOL, AND THE FIRST LIVE PROFILE LOST SIX TIMES IN A ROW. Six stop-outs on 2026-12-08 cost 4.54 USC of 543.0 (0.84%), which is what a 75-point stop on 0.01 lot is worth, and it is why this profile now needs an M5 trend gate, a candle-body gate and an RSI/push gate before any entry. No profitability is claimed."
   }
 }
