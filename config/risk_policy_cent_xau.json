@@ -1,6 +1,8 @@
 {
   "policy_id": "reybot-cent-xau-hfm-v1",
   "mode": "LIVE",
+  "armed": false,
+  "paused_reason": "Paused by the operator's fix order 2026-12-09 evening: this M1-aggressive book was the largest contributor to today's drawdown and its family failed the 515-day out-of-sample test, so it stands down while the out-of-sample-positive M15 books carry the account. To re-arm it, flip this key to true and restart.",
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",

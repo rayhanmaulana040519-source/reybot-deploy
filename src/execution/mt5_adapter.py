@@ -292,6 +292,14 @@ class Policy:
         return int(self.raw.get("guards", {}).get("rollover_block_minutes", 15))
 
     @property
+    def armed_override(self) -> bool | None:
+        """A book may carry its own arm switch: "armed": false in the policy
+        pauses exactly that book while the others keep trading. Absent means
+        the global MT5_LIVE_ARMED decides, as always."""
+        raw = self.raw.get("armed")
+        return None if raw is None else bool(raw)
+
+    @property
     def equity_floor_pct(self) -> float:
         """The account-level circuit breaker: when equity falls this far below
         its peak since funding, the book disarms itself and asks for help."""
@@ -1439,6 +1447,8 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
                 log("wa", reason)
                 send_telegram(f"<b>REYBOT · AUTO-DISARM</b>\n{policy.symbol} · {reason}")
         armed = armed and not store.data.get("disarm_reason")
+        if policy.armed_override is not None:
+            armed = armed and policy.armed_override
         if brain_enabled:
             maybe_dump_history(policy, store)
         info = MT5.symbol_info(policy.symbol)
