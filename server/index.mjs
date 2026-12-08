@@ -516,7 +516,9 @@ const server = createServer((req, res) => {
         venue: 'MT5 HFM CENT',
         symbol: process.env.MT5_SYMBOL || 'XAUUSDc',
         currency: 'USC',
-        live_armed: String(process.env.MT5_LIVE_ARMED || '').trim().toLowerCase() === 'true',
+        live_armed: state && typeof state.live_armed === 'boolean'
+          ? state.live_armed
+          : String(process.env.MT5_LIVE_ARMED || '').trim().toLowerCase() === 'true',
         state: state || null,
         note: 'READ FROM THE SHARED VOLUME — THE MT5 BRIDGE IS THE ONLY WRITER'
       });

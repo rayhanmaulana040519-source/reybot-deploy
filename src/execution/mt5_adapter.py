@@ -475,6 +475,22 @@ def momentum_signal(policy: Policy) -> str | None:
     return None
 
 
+def fill_modes(info: Any) -> list[int]:
+    """The filling modes the symbol advertises, nearest-to-IOC first.
+
+    XAUUSDc on the HFM cent server refused IOC with retcode 10030
+    (invalid filling), so the order is sent with each advertised mode until the
+    server takes one."""
+    advertised = int(getattr(info, "filling_mode", 0) or 0)
+    modes: list[int] = []
+    if advertised & 2:  # SYMBOL_FILLING_IOC
+        modes.append(MT5.ORDER_FILLING_IOC)
+    if advertised & 1:  # SYMBOL_FILLING_FOK
+        modes.append(MT5.ORDER_FILLING_FOK)
+    modes.append(MT5.ORDER_FILLING_RETURN)
+    return modes
+
+
 def open_order(policy: Policy, side: str, store: Store) -> None:
     info = MT5.symbol_info(policy.symbol)
     tick = MT5.symbol_info_tick(policy.symbol)
@@ -504,11 +520,20 @@ def open_order(policy: Policy, side: str, store: Store) -> None:
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
         "magic": MAGIC,
         "comment": "reybot xau scalp"[:31],
-        "type_filling": MT5.ORDER_FILLING_IOC,
     }
-    res = MT5.order_send(req)
+    res = None
+    for filling in fill_modes(info):
+        req["type_filling"] = filling
+        res = MT5.order_send(req)
+        if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
+            break
+        # 10030 is an unsupported filling mode for this symbol, so the next one
+        # that the symbol advertises is tried; any other code is final
+        if getattr(res, "retcode", 0) != 10030:
+            break
     if res is None or res.retcode != MT5.TRADE_RETCODE_DONE:
-        log("er", f"order refused — retcode {getattr(res, 'retcode', 'none')}")
+        log("er", f"order refused — retcode {getattr(res, 'retcode', 'none')} "
+                  f"({getattr(res, 'comment', '')})")
         return
     store.data["trades_today"] = int(store.data.get("trades_today", 0)) + 1
     store.data["last_trade_at"] = time.time()
@@ -526,6 +551,10 @@ def main() -> int:
     policy = load_policy()
     store = Store()
     armed = os.environ.get("MT5_LIVE_ARMED", "").strip().lower() == "true"
+    # the browser terminal reads the arm state from here: it is the guest that
+    # sends the order, so the server's own environment cannot answer it
+    store.data["live_armed"] = armed
+    store.save()
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
               f"live_armed={armed}")
     log("ok", f"risk · stop {policy.stop_points[0]:.0f}-{policy.stop_points[1]:.0f} pts · "
