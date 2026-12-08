@@ -27,7 +27,7 @@
     "min_atr_points": 20,
     "m1_fast_ema": 9,
     "m5_fast_ema": 9,
-    "m5_min_slope_points": 0,
+    "m5_min_slope_points": 50,
     "min_body_ratio": 0.3,
     "rsi_period": 7,
     "rsi_overbought": 85,
