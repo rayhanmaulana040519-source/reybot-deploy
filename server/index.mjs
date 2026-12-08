@@ -346,9 +346,11 @@ function rateLimited(req) {
   return row.count > RATE_MAX;
 }
 
-/* the MT5 bridge writes its own state on the shared volume; this host only
-   reads it, so a broker account is never traded from two places */
-const MT5_STATE = join(process.env.REYBOT_STATE_DIR || 'state', 'mt5-state.json');
+/* the MT5 adapter writes its own state on the shared volume; this host only
+   reads it, so a broker account is never traded from two places. The adapter may
+   run in the Windows guest, whose state reaches this host through the shared
+   folder that MT5_STATE_PATH points at. */
+const MT5_STATE = process.env.MT5_STATE_PATH || join(process.env.REYBOT_STATE_DIR || 'state', 'mt5-state.json');
 async function readMt5State() {
   try {
     const raw = await readFile(MT5_STATE, 'utf8');

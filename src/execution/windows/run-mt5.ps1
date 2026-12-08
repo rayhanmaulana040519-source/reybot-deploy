@@ -1,0 +1,44 @@
+# REYBOT — the adapter's entry point inside the Windows guest.
+#
+# src/execution/mt5_adapter.py is the same file the Linux bridge ran; here it
+# imports the real MetaTrader5 package and attaches to terminal64.exe in this
+# session instead of reaching a Wine prefix over RPyC.
+#
+# Values come from C:\REYBOT\mt5.env, which is written on the host and is never
+# in the repository: MT5_LOGIN, MT5_PASSWORD, MT5_SERVER (one of
+# HFMarketsGlobal-Live1 … Live20), MT5_TERMINAL_PATH, MT5_SYMBOL, USC_TO_IDR
+# and the Telegram pair. MT5_LIVE_ARMED is read here too and stays false until
+# the operator arms it — an order leaves only when it is exactly "true".
+#
+# The state file goes to Z: (the shared folder), so the Linux stack reads the
+# same book this adapter trades.
+
+$ErrorActionPreference = 'Continue'
+$root = 'C:\REYBOT'
+$log = Join-Path $root 'mt5-adapter.log'
+
+$env:REYBOT_STATE_DIR = 'Z:\'
+$env:PYTHONUTF8 = '1'
+$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
+$env:MT5_LIVE_ARMED = 'false'
+
+$envFile = Join-Path $root 'mt5.env'
+if (Test-Path $envFile) {
+  foreach ($line in Get-Content $envFile) {
+    if ($line -match '^\s*#' -or $line -notmatch '=') { continue }
+    $name, $value = $line.Split('=', 2)
+    [Environment]::SetEnvironmentVariable($name.Trim(), $value.Trim(), 'Process')
+  }
+}
+
+# the policy document is copied beside the adapter, so a restart needs nothing
+$policy = Join-Path $root 'risk_policy_cent_xau.json'
+if (-not (Test-Path $policy)) { Copy-Item 'Z:\risk_policy_cent_xau.json' -Destination $policy -Force }
+
+$python = 'C:\Program Files\Python311\python.exe'
+if (-not (Test-Path $python)) { $python = 'python' }
+
+("{0} adapter start" -f (Get-Date).ToString('s')) | Add-Content -Path $log
+& $python (Join-Path $root 'mt5_adapter.py') 2>&1 |
+  ForEach-Object { $_ | Tee-Object -FilePath $log -Append }
+("{0} adapter exit {1}" -f (Get-Date).ToString('s'), $LASTEXITCODE) | Add-Content -Path $log

@@ -14,10 +14,14 @@ services:
       EXECUTION_MODE: TESTNET
       LIVE_TRADING_ARMED: "false"
       EXCHANGE_VENUE: BINANCE_SPOT
+      # the adapter runs in the Windows guest and writes its state into that
+      # guest's shared folder, which is ./state/mt5-share on this host
+      MT5_STATE_PATH: /app/state/mt5-share/mt5-state.json
     ports:
       - "127.0.0.1:3000:8080"
     volumes:
       - reybot-state:/app/state
+      - ./state/mt5-share:/app/state/mt5-share:ro
     read_only: true
     tmpfs:
       - /tmp:size=16m
