@@ -9,5 +9,6 @@ while [ "$i" -lt 180 ]; do
   i=$((i + 1))
   sleep 5
 done
-# mt5linux wants the Wine interpreter as its last positional argument
-exec wine /opt/py311/python.exe -m mt5linux --host 0.0.0.0 -p 8002 python.exe
+# mt5linux wants the Wine interpreter as its last positional argument, and it
+# spawns it itself, so it must be a Windows path rather than a Linux one
+exec wine /opt/py311/python.exe -m mt5linux --host 0.0.0.0 -p 8002 'Z:\opt\py311\python.exe'
