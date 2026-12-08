@@ -989,16 +989,16 @@ def main() -> int:
               f"spread ≤ {policy.max_spread_points:.0f} pts · daily cap {policy.daily_loss_cap:.0f} USC")
     pyramid = policy.pyramid_cfg
     log("ok", f"book · max {policy.max_positions} position(s) x {policy.lots} lot "
-              f"(max {policy.max_total_lots} lot) · 2-shot immediate "
-              f"({policy.max_unprotected_positions} unprotected) · "
-              f"pyramid every {pyramid.get('min_distance_points', 15)} pts once the first two sit at breakeven")
+              f"(max {policy.max_total_lots} lot) · "
+              f"{'pyramid OFF — one position at a time' if not pyramid.get('enabled', True) else f'2-shot immediate ({policy.max_unprotected_positions} unprotected) · pyramid every {pyramid.get(\"min_distance_points\", 15)} pts'}")
     log("ok", f"basket · bank the whole book at +{policy.basket_target_usc:.2f} USC "
               f"once it gives back {policy.basket_giveback_usc:.2f} from its peak · "
               f"intrabar AI every {policy.intrabar_seconds}s while positions are open")
     cfg = policy.strategy_cfg
-    log("ok", f"predictor · two-sided per-candle trigger on the last closed M1 · "
-              f"TREND: candle vs EMA{cfg.get('m1_fast_ema', 9)} M1 + EMA{cfg.get('m5_fast_ema', 9)} M5 slope "
-              f">= {cfg.get('m5_min_slope_points', 0)} pts · "
+    log("ok", f"predictor · two-sided trigger on the last closed "
+              f"{policy.entry_timeframe.upper()} candle · "
+              f"TREND: candle vs EMA{cfg.get('m1_fast_ema', 9)} {policy.entry_timeframe.upper()} + "
+              f"EMA{cfg.get('m5_fast_ema', 9)} higher-TF slope >= {cfg.get('m5_min_slope_points', 0)} pts · "
               f"BOUNCE: RSI{cfg.get('rsi_period', 7)} <= {cfg.get('rsi_bounce_buy_max', 30)} then a green close over the "
               f"previous open / >= {cfg.get('rsi_bounce_sell_min', 70)} then a red close under it · "
               f"body >= {cfg.get('min_body_ratio', 0.35)} on the trend path · "
