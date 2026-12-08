@@ -938,7 +938,9 @@ def maybe_dump_history(policy: Policy, store: Store) -> None:
     """The grid search on the Linux host asks for history by dropping
     dump-request.json on the share; this adapter answers, because it is the
     only process allowed to hold the terminal's IPC pipe — a second client
-    cannot attach to a terminal that is already attached."""
+    cannot attach to a terminal that is already attached. The request may
+    name several symbols ({"symbols": ["EURUSDc", …]}), one file each, so
+    every candidate instrument can be scored on its own broker history."""
     request = read_json(STATE_DIR / "dump-request.json")
     if not request:
         return
@@ -947,29 +949,44 @@ def maybe_dump_history(policy: Policy, store: Store) -> None:
     except OSError:
         pass
     total = int(request.get("bars", 100000))
-    collected: list[Any] = []
+    symbols = [str(s) for s in (request.get("symbols") or [policy.symbol])]
     info = MT5.symbol_info(policy.symbol)
-    for start in range(0, total, 20000):
-        rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, start, 20000)
-        if rates is None or len(rates) == 0:
-            break
-        collected.extend(list(rates))
-        if len(rates) < 20000:
-            break
-    if not collected:
-        log("wa", "history dump — the terminal returned no bars")
-        return
-    rows = [[int(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]),
-             float(b["close"]), int(b["tick_volume"]), int(b["spread"])] for b in collected]
-    doc = {
-        "symbol": policy.symbol,
-        "point": float(info.point), "digits": int(info.digits),
-        "server_note": "time is broker-server time; spread column is in points at bar time",
-        "first": rows[0][0], "last": rows[-1][0], "count": len(rows), "bars": rows,
-    }
-    (STATE_DIR / "m1-history.json").write_text(json.dumps(doc), encoding="utf-8")
-    log("ok", f"history dump — {len(rows)} bars ({rows[0][0]} -> {rows[-1][0]}) "
-              f"written for the grid search")
+    for symbol in symbols:
+        try:
+            if symbol != policy.symbol:
+                other = MT5.symbol_info(symbol)
+                if other is None:
+                    log("wa", f"history dump — symbol {symbol} is unknown on this server")
+                    continue
+                if not other.visible:
+                    MT5.symbol_select(symbol, True)
+                    time.sleep(0.3)
+                info = other
+            collected: list[Any] = []
+            for start in range(0, total, 20000):
+                rates = MT5.copy_rates_from_pos(symbol, MT5.TIMEFRAME_M1, start, 20000)
+                if rates is None or len(rates) == 0:
+                    break
+                collected.extend(list(rates))
+                if len(rates) < 20000:
+                    break
+            if not collected:
+                log("wa", f"history dump — {symbol} returned no bars")
+                continue
+            rows = [[int(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]),
+                     float(b["close"]), int(b["tick_volume"]), int(b["spread"])] for b in collected]
+            rows.sort(key=lambda r: r[0])
+            doc = {
+                "symbol": symbol,
+                "point": float(info.point), "digits": int(info.digits),
+                "server_note": "time is broker-server time; spread column is in points at bar time",
+                "first": rows[0][0], "last": rows[-1][0], "count": len(rows), "bars": rows,
+            }
+            name = "m1-history.json" if symbol == policy.symbol else f"m1-history-{symbol}.json"
+            (STATE_DIR / name).write_text(json.dumps(doc), encoding="utf-8")
+            log("ok", f"history dump — {symbol}: {len(rows)} bars ({rows[0][0]} -> {rows[-1][0]})")
+        except Exception as exc:
+            log("wa", f"history dump {symbol} failed — {redact(str(exc))}")
 
 
 def main() -> int:
