@@ -1023,7 +1023,7 @@ check(routerCfg.routerPolicyId === 'reybot-gemini-4key-flash-lite-v1' &&
   routerCfg.model === 'gemini-3.5-flash-lite' && routerCfg.deterministic === 'deterministic_local' &&
   routerDoc.enforce_free_tier_only === true && routerDoc.budget.monthly_usd === '0.00' &&
   routerDoc.budget.per_call_usd === '0.00',
-  'the routing document must hold four free-tier key slots, three model roles and eleven deterministic-only roles');
+  'the routing document must hold four free-tier key slots, four model roles and eleven deterministic-only roles');
 const paidRouter = JSON.parse(JSON.stringify(routerDoc));
 paidRouter.enforce_free_tier_only = false;
 rejects(() => routerMod.validateRouterPolicy(paidRouter), 'a router that leaves the free tier must be refused');
@@ -1031,7 +1031,8 @@ const keyInUrl = JSON.parse(JSON.stringify(routerDoc));
 keyInUrl.providers[0].auth.query_parameter = 'key';
 rejects(() => routerMod.validateRouterPolicy(keyInUrl), 'a key in a query parameter must be refused');
 const cheapSynthesis = JSON.parse(JSON.stringify(routerDoc));
-cheapSynthesis.providers[0].roles[2].min_net_edge_bps = 10;
+const synthesisRole = cheapSynthesis.providers[0].roles.find((r) => r.id === 'OpportunitySynthesizer');
+synthesisRole.min_net_edge_bps = 10;
 rejects(() => routerMod.validateRouterPolicy(cheapSynthesis), 'a lowered synthesis edge floor must be refused');
 
 const parsedEnv = routerMod.parseDotEnv(
