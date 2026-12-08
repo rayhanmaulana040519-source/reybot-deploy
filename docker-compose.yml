@@ -59,7 +59,7 @@ services:
       MT5_CMD_OPTIONS: ${MT5_CMD_OPTIONS:-}
     ports:
       - "127.0.0.1:3001:3000"
-      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:8002:8002"
     volumes:
       - mt5-config:/config
     security_opt:
@@ -86,7 +86,7 @@ services:
       REYBOT_STATE_DIR: /app/state
       MT5_POLICY_PATH: /app/config/risk_policy_cent_xau.json
       MT5_RPYC_HOST: mt5
-      MT5_RPYC_PORT: "8001"
+      MT5_RPYC_PORT: "8002"
       MT5_SYMBOL: XAUUSDc
       ACCOUNT_CURRENCY: USC
       MT5_LIVE_ARMED: "false"

@@ -31,7 +31,7 @@ except Exception:  # pragma: no cover - the VPS image
 # RPyC (mt5linux) instead of importing the Windows package. MT5_RPYC_HOST set
 # to anything non-empty selects that path.
 RPYC_HOST = os.environ.get("MT5_RPYC_HOST", "").strip()
-RPYC_PORT = int(os.environ.get("MT5_RPYC_PORT", "8001") or 8001)
+RPYC_PORT = int(os.environ.get("MT5_RPYC_PORT", "8002") or 8002)
 RPYC_MODE = bool(RPYC_HOST)
 
 

@@ -10,7 +10,7 @@ ENV PYTHONUNBUFFERED=1 \
     MT5_POLICY_PATH=/app/config/risk_policy_cent_xau.json \
     REYBOT_STATE_DIR=/app/state \
     MT5_RPYC_HOST=mt5 \
-    MT5_RPYC_PORT=8001
+    MT5_RPYC_PORT=8002
 
 # mt5linux pins numpy==1.21.4, which has no wheel for Python 3.11; numpy is
 # installed first so pip keeps that one and takes the rest of the client

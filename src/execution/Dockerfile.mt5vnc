@@ -1,13 +1,34 @@
 # REYBOT — the MT5 terminal, on top of the upstream VNC image.
 #
-# The upstream image installs the newest `mt5linux` on its Linux side, and that
-# release ships a file with an unterminated f-string, so its RPyC server dies at
-# import ("Failed to start the mt5linux server on port 8001"). Its own start
-# script only installs the package when it is missing, so pinning a working
-# release here — before that script runs — keeps the server alive.
+# Two fixes over the upstream image, both needed before its RPyC bridge works:
+#
+#  1. The newest `mt5linux` it installs has an unterminated f-string, so its
+#     server dies at import; 0.1.9 is pinned.
+#  2. Its Wine Python is 32-bit while the terminal is 64-bit, so the client
+#     cannot attach ("MetaTrader 5 x64 not found"). A 64-bit embeddable Python
+#     with numpy 1.26.4 and MetaTrader5 5.0.45 is installed at /opt/py311 and
+#     serves its own bridge on 8002, which is what our bot uses.
 FROM gmag11/metatrader5_vnc
+
+ENV WINEPREFIX=/config/.wine
 
 RUN pip install --break-system-packages --no-cache-dir --no-deps --force-reinstall \
       mt5linux==0.1.9 \
-    && pip install --break-system-packages --no-cache-dir rpyc plumbum numpy pyxdg \
-    && python3 -c "import mt5linux; print('mt5linux', getattr(mt5linux, '__version__', 'pinned'))"
+    && pip install --break-system-packages --no-cache-dir rpyc plumbum numpy pyxdg
+
+RUN mkdir -p /opt/py311 \
+    && wget -q -O /tmp/py.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
+    && cd /opt/py311 && unzip -oq /tmp/py.zip && rm -f /tmp/py.zip \
+    && sed -i 's/^#import site/import site/' /opt/py311/python311._pth \
+    && wget -q -O /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
+    && wine /opt/py311/python.exe /tmp/get-pip.py --no-warn-script-location \
+    && wine /opt/py311/python.exe -m pip install --no-cache-dir --disable-pip-version-check \
+       numpy==1.26.4 MetaTrader5==5.0.45 mt5linux==0.1.9 \
+    && rm -f /tmp/get-pip.py || true
+
+COPY src/execution/mt5_bridge.sh /opt/mt5_bridge.sh
+COPY src/execution/mt5_vnc_entry.sh /opt/mt5_vnc_entry.sh
+RUN chmod +x /opt/mt5_bridge.sh /opt/mt5_vnc_entry.sh
+
+ENTRYPOINT ["/opt/mt5_vnc_entry.sh"]
+CMD ["/init"]

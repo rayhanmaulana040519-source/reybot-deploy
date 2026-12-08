@@ -5,7 +5,7 @@
 # and launches MetaTrader inside Wine), so this waits instead of failing once.
 set -e
 HOST="${MT5_RPYC_HOST:-mt5}"
-PORT="${MT5_RPYC_PORT:-8001}"
+PORT="${MT5_RPYC_PORT:-8002}"
 i=0
 while [ "$i" -lt 90 ]; do
   if python3 -c "
