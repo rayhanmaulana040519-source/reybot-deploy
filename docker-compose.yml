@@ -11,9 +11,11 @@ services:
       REYBOT_STATE_DIR: /app/state
       REYBOT_RUNTIME: ACTIVE
       REYBOT_POLICY_PATH: /app/config/risk_policy_micro.json
-      EXECUTION_MODE: TESTNET
+      # the Binance Spot testnet is switched off: the MT5 host on the Windows
+      # guest is the only execution host, and spotMode() refuses any signed
+      # order unless EXECUTION_MODE is exactly TESTNET
+      EXECUTION_MODE: PAPER_ONLY
       LIVE_TRADING_ARMED: "false"
-      EXCHANGE_VENUE: BINANCE_SPOT
       # the adapter runs in the Windows guest and writes its state into that
       # guest's shared folder, which is ./state/mt5-share on this host
       MT5_STATE_PATH: /app/state/mt5-share/mt5-state.json
