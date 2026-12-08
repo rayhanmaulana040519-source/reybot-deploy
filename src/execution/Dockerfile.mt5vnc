@@ -32,7 +32,9 @@ RUN (command -v unzip >/dev/null 2>&1 || (apt-get update -o Acquire::AllowInsecu
     && curl -fsSL -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
     && WINEPREFIX=/config/.wine wine /opt/py311/python.exe /tmp/get-pip.py --no-warn-script-location \
     && WINEPREFIX=/config/.wine wine /opt/py311/python.exe -m pip install --no-cache-dir \
-       --disable-pip-version-check numpy==1.26.4 MetaTrader5==5.0.45 mt5linux==0.1.9 \
+       --disable-pip-version-check numpy==1.26.4 MetaTrader5==5.0.45 \
+    && WINEPREFIX=/config/.wine wine /opt/py311/python.exe -m pip install --no-cache-dir \
+       --disable-pip-version-check --no-deps mt5linux==0.1.9 rpyc plumbum \
     && rm -f /tmp/get-pip.py
 
 COPY src/execution/mt5_bridge.sh /opt/mt5_bridge.sh
