@@ -30,7 +30,9 @@ if (-not (Test-Path $share)) {
   Start-Sleep -Seconds 2
 }
 if (-not (Test-Path $share)) {
-  ("{0} shared folder is not reachable — adapter stays off" -f (Get-Date).ToString('s')) | Add-Content -Path $log
+  # Windows PowerShell reads a .ps1 as ANSI unless it has a BOM, so every string
+  # in this file stays in plain ASCII.
+  ("{0} shared folder is not reachable - adapter stays off" -f (Get-Date).ToString('s')) | Add-Content -Path $log
   return
 }
 
