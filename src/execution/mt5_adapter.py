@@ -6,9 +6,10 @@ fail-closed: every guard in config/risk_policy_cent_xau.json is checked in code
 before an order is sent, and a live order leaves only when MT5_LIVE_ARMED is
 exactly "true". Secrets are read from the environment and are never printed.
 
-Units: the account currency is USC (US cent). A 0.01 lot XAUUSDc position is
-1 oz, so a $0.01 gold move is 1 USC and a $1.00 move is 100 USC. Points here are
-broker points (0.01 price = 1 point on a 2-digit XAUUSDc quote).
+Units: the account currency is USC (US cent). The contract size measured on
+XAUUSDc is 1.0, so a 0.01 lot position is 0.01 oz: one point (0.01 of price) is
+0.01 USC and a 100-point move is 1.00 USC. Points here are broker points (0.01
+price = 1 point on a 2-digit XAUUSDc quote).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ for _strategy_dir in (Path(__file__).resolve().parent,
     if (_strategy_dir / "candle_prediction.py").exists():
         sys.path.insert(0, str(_strategy_dir))
         break
-from candle_prediction import can_pyramid, predict  # noqa: E402
+from candle_prediction import can_pyramid, opposite_engulfing, predict  # noqa: E402
 
 try:  # the official package exists inside the Wine container
     import MetaTrader5 as mt5  # type: ignore
@@ -177,10 +178,20 @@ class Policy:
         return int(self.raw.get("strategy", {}).get("hold_limit_seconds", 900))
 
     @property
-    def breakout_bars(self) -> int:
-        """How many 1m bars make the range the entry breaks: a shorter range
-        is the aggressive setting, because it breaks more often."""
-        return int(self.raw.get("strategy", {}).get("breakout_bars", 10))
+    def candle_flip_exit(self) -> bool:
+        """The early cut-loss: an opposite engulfing M1 candle takes the minus
+        and thin part of the book out before the hard stop."""
+        return bool(self.raw.get("strategy", {}).get("candle_flip_exit", True))
+
+    @property
+    def candle_flip_max_profit_usc(self) -> float:
+        """A position is flip-closed only while it floats at or under this."""
+        return float(self.raw.get("strategy", {}).get("candle_flip_max_profit_usc", 0.0))
+
+    @property
+    def entry_cooldown_seconds(self) -> int:
+        """The lull between two orders, so one candle's move is taken once."""
+        return int(self.raw.get("guards", {}).get("cooldown_between_entries_seconds", 0))
 
     @property
     def strategy_cfg(self) -> dict[str, Any]:
@@ -505,13 +516,12 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
 
 
 def candle_decision(policy: Policy) -> dict[str, Any]:
-    """The candle prediction engine's answer for the next M1 candle.
+    """The per-candle trigger's answer for the M1 candle now opening.
 
-    M1 is read for the entry and M5 for the trend, so the engine needs about
-    thirty M5 candles and a few more M1 candles than its own range."""
-    span = max(6, policy.breakout_bars)
-    m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, span + 30)
-    m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 60)
+    M1 is read for the candle direction, quality and RSI, M5 only for its fast
+    EMA; forty-odd closed candles of each are enough for every rule."""
+    m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 50)
+    m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 40)
     info = MT5.symbol_info(policy.symbol)
     if m1 is None or m5 is None or info is None:
         return {"side": None, "reason": "NO_RATES", "quality": {}}
@@ -636,15 +646,19 @@ def main() -> int:
     log("ok", f"book · max {policy.max_positions} position(s) x {policy.lots} lot "
               f"(max {policy.max_total_lots} lot) · pyramid "
               f"{'ON' if pyramid.get('enabled', True) else 'OFF'} · "
-              f"{pyramid.get('min_distance_points', 70)} pts from the last entry · base in profit first")
+              f"{pyramid.get('min_distance_points', 25)} pts from the last entry · "
+              f"base {'in profit first' if pyramid.get('require_first_in_profit', False) else 'may be thin — distance is the gate'}")
     cfg = policy.strategy_cfg
-    log("ok", f"predictor · M1 breakout of {policy.breakout_bars} bars · "
-              f"M5 EMA{cfg.get('m5_fast_ema', 9)}/{cfg.get('m5_slow_ema', 21)} trend · "
-              f"body >= {cfg.get('min_body_ratio', 0.45)} · "
-              f"RSI{cfg.get('rsi_period', 14)} {cfg.get('rsi_buy_min', 52)}/{cfg.get('rsi_sell_max', 48)} · "
-              f"push >= {cfg.get('min_push_ratio', 0.25)} · "
+    log("ok", f"predictor · per-candle trigger on the last closed M1 · "
+              f"price vs EMA{cfg.get('m5_fast_ema', 9)} M5 "
+              f"({'slope ' + str(cfg.get('m5_min_slope_points', 0)) + ' pts' if cfg.get('m5_use_slope') else 'no slope'}) · "
+              f"body >= {cfg.get('min_body_ratio', 0.35)} · "
+              f"RSI{cfg.get('rsi_period', 7)} {cfg.get('rsi_buy_min', 50)}/{cfg.get('rsi_sell_max', 50)} "
+              f"(saturation {cfg.get('rsi_oversold', 15)}/{cfg.get('rsi_overbought', 85)}) · "
               f"atr >= {cfg.get('min_atr_points', 12)} pts · "
-              f"reversal close {'ON' if policy.close_on_reversal else 'OFF'}")
+              f"flip exit {'ON' if policy.candle_flip_exit else 'OFF'}")
+    log("ok", f"cadence · entry cooldown {policy.entry_cooldown_seconds}s between orders · "
+              f"loss cooldown {policy.cooldown_seconds}s · {policy.max_trades_per_day} trades/day cap")
     # The terminal may still be starting, or sitting on its login dialog. This
     # retries instead of exiting: an exit would restart the container in a loop
     # and bury the real reason in the log.
@@ -705,6 +719,23 @@ def main() -> int:
                               f"m5 {quality.get('trend', '?')} · "
                               f"atr {quality.get('atr_points', 0):.0f} pts · "
                               f"{len(book)}/{policy.max_positions} in book")
+                # the smart candle-flip exit: the last closed M1 candle
+                # swallowing the one before it against the book's side takes
+                # the minus and thin positions out early, before the hard stop
+                if book and policy.candle_flip_exit:
+                    m1_flip = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 5)
+                    if m1_flip is not None and len(m1_flip) >= 3 \
+                            and opposite_engulfing(list(m1_flip), book[0]["side"]):
+                        thin = [p for p in MT5.positions_get(symbol=policy.symbol) or []
+                                if float(p.profit) <= policy.candle_flip_max_profit_usc]
+                        if thin:
+                            log("ok", f"candle-flip exit — opposite engulfing on M1 · "
+                                      f"closing {len(thin)} position(s) at or under "
+                                      f"+{policy.candle_flip_max_profit_usc:.0f} USC")
+                            for position in thin:
+                                close_position(policy, position, "CANDLE_FLIP", store)
+                            book = open_book(policy)
+                            decision = candle_decision(policy)
                 if book and decision["side"] and decision["side"] != book[0]["side"] \
                         and policy.close_on_reversal:
                     # the reversible candle: the whole book leaves together, the
@@ -714,7 +745,11 @@ def main() -> int:
                     log("ok", f"reversal close — {decision['reason']}")
                     decision = candle_decision(policy)
                 elif decision["side"] and armed:
-                    if not book:
+                    since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
+                    if policy.entry_cooldown_seconds and since_trade < policy.entry_cooldown_seconds:
+                        store.data["decision"] = {"side": decision["side"],
+                                                  "reason": "ENTRY_COOLDOWN"}
+                    elif not book:
                         store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
                         open_order(policy, decision["side"], store, decision)
                     else:

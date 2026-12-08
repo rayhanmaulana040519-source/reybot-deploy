@@ -4,7 +4,7 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "Cent account, every figure in USC unless it says points or lots. THE MONEY ARITHMETIC IS MEASURED, NOT ASSUMED: XAUUSDc on this server answers trade_contract_size 1.0, so 0.01 lot is 0.01 oz, one point (0.01 of price) is 0.01 USC, a 220-point stop is 2.2 USC and a 420-point target is 4.2 USC. A live order leaves only when MT5_LIVE_ARMED is true AND this document validates; the spread, candle-quality, trend, stop, breakeven, pyramid and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
+  "note": "Cent account, every figure in USC unless it says points or lots. THE MONEY ARITHMETIC IS MEASURED, NOT ASSUMED: XAUUSDc on this server answers trade_contract_size 1.0, so 0.01 lot is 0.01 oz, one point (0.01 of price) is 0.01 USC, a 170-point stop is 1.7 USC and a 100-point target is 1.0 USC. A live order leaves only when MT5_LIVE_ARMED is true AND this document validates; the spread, candle-quality, trend, stop, breakeven, pyramid and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
   "account": {
     "reference_equity_usc": "543.0",
     "approx_idr_reference": "88300",
@@ -20,40 +20,42 @@
   },
   "strategy": {
     "timeframes": ["1m", "5m"],
-    "style": "CANDLE_PREDICTOR_MULTI_TRANSACTION",
-    "entry": "M1_BREAKOUT_WITH_M5_TREND",
+    "style": "AGGRESSIVE_PER_CANDLE_MULTI_SCALPING",
+    "entry": "M1_CANDLE_DIRECTION_AGAINST_FAST_EMA_M5",
     "hold_limit_seconds": 900,
-    "breakout_bars": 1,
     "min_atr_points": 12,
     "m5_fast_ema": 9,
-    "m5_slow_ema": 21,
-    "m5_require_cross": false,
+    "m5_use_slope": false,
     "m5_min_slope_points": 0,
-    "min_body_ratio": 0.25,
-    "rsi_period": 14,
-    "rsi_buy_min": 40,
-    "rsi_sell_max": 60,
-    "min_push_ratio": 0,
-    "close_on_opposite_candle": true,
+    "min_body_ratio": 0.35,
+    "rsi_period": 7,
+    "rsi_buy_min": 50,
+    "rsi_sell_max": 50,
+    "rsi_overbought": 85,
+    "rsi_oversold": 15,
+    "candle_flip_exit": true,
+    "candle_flip_max_profit_usc": 0,
+    "close_on_opposite_candle": false,
     "require_spread_ok": true
   },
   "pyramiding": {
     "enabled": true,
     "max_positions": 3,
-    "min_distance_points": 50,
-    "require_first_in_profit": true
+    "min_distance_points": 25,
+    "require_first_in_profit": false
   },
   "guards": {
     "max_spread_points": 55,
-    "hard_stop_points": { "min": 180, "max": 180 },
-    "take_profit_points": { "min": 110, "max": 110 },
-    "breakeven_at_points": 70,
+    "hard_stop_points": { "min": 170, "max": 170 },
+    "take_profit_points": { "min": 100, "max": 100 },
+    "breakeven_at_points": 60,
     "breakeven_offset_points": 10,
-    "trailing_start_points": 130,
-    "trailing_distance_points": 60,
+    "trailing_start_points": 70,
+    "trailing_distance_points": 40,
     "daily_loss_cap_usc": "160.0",
-    "max_trades_per_day": 20,
-    "cooldown_after_loss_seconds": 240,
+    "max_trades_per_day": 200,
+    "cooldown_after_loss_seconds": 10,
+    "cooldown_between_entries_seconds": 10,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
@@ -62,6 +64,6 @@
   },
   "promotion": {
     "status": "OPERATOR_ARMED — NO TRACK RECORD",
-    "evidence": "The operator asked for a fast M1 target on 2026-12-08: a 110-point take profit (1.10 USC at contract 1.0), a 180-point stop (1.80 USC), breakeven at +70 points to entry+10, a trailing step of 60 points once 130 points are made, and a 55-point spread guard so a normal 45-50 point XAUUSDc spread no longer blocks an entry. The entry side is unchanged: the direction of the last M1 bar, agreed by the fast M5 EMA, with a 25% body filter, in up to three 0.01-lot positions 50 points apart. UNVERIFIED_EDGE and its status text are documentation only: no rule reads them, the throttle that existed was the old profile's own filters. Six stop-outs (4.54 USC of 543.0) are the only live record and no profitability is claimed; a 110-point target against a 45-55 point spread is a thin edge, which is stated here rather than hidden."
+    "evidence": "The operator's per-candle mode, 2026-12-08: the trigger fires on the direction of the last CLOSED M1 candle — one fast trend filter (that close against the EMA9 of M5, no slow EMA, no alignment), a 0.35 body floor, RSI(7) leaning the side without saturation (85/15), and a 12-point ATR floor. Up to three 0.01-lot positions 25 points apart, one order per candle change with a 10-second lull between orders and a 10-second loss cooldown. The quick guards: take profit 100 points (1.00 USC at contract 1.0), hard stop 170 points (1.70 USC), breakeven at +60 points to entry+10, trailing 40 points once 70 are made, a candle-flip exit that closes the minus or thin book on an opposite engulfing M1 candle, and a 55-point spread guard. A 100-point target against a 45-55 point spread is a thin edge, which is stated here rather than hidden; six stop-outs (4.54 USC) are the only live record and no profitability is claimed."
   }
 }

@@ -1,51 +1,59 @@
-"""REYBOT — the candle prediction engine for XAUUSDc (MT5 HFM cent).
+"""REYBOT — the per-candle trigger for XAUUSDc (MT5 HFM cent).
 
-One job: turn the last few M1 and M5 candles into a side, or into the reason
-there is no side. Every rule here is arithmetic on candles the terminal already
-delivered, so the same inputs always answer the same way and a refusal is a code
-(`DOJI_BLOCK`, `M5_TREND_BLOCK`, …) rather than a silent skip.
+One job: read the M1 candle that just closed and answer with a side for the
+candle that opens now, or with the code that says why not. Every rule is
+arithmetic on candles the terminal already delivered, so the same inputs always
+answer the same way and a refusal is a code (`DOJI_BLOCK`, `M5_TREND_BLOCK`, …)
+rather than a silent skip.
 
 The rules, in the order the adapter asks for them:
 
-  1. warm-up: fewer M1/M5 candles than the EMA and RSI need.
-  2. breakout: the last M1 close left the range of the previous `breakout_bars`.
-  3. M5 trend: EMA9 against EMA21 plus the slope of EMA9, on the last closed M5
-     candle. A BUY needs UP, a SELL needs DOWN; FLAT blocks both.
+  1. warm-up: fewer closed M1/M5 candles than the EMA, RSI and ATR need.
+  2. direction: the last CLOSED M1 candle — its open-to-close direction is the
+     candidate side for the candle now opening. A flat candle is refused.
+  3. fast trend: the candle's close must sit on the EMA9-of-M5 side the side
+     needs — above it for a BUY, below it for a SELL. That is the one trend
+     filter: no slow EMA, no multi-timeframe alignment. A slope check on the
+     EMA exists but is off by default (`m5_use_slope`).
   4. candle quality: body / total range of that M1 candle must reach
-     `min_body_ratio` (0.45), so a doji or an indecision bar is never an entry.
-  5. momentum: micro RSI(14) on M1 and the push of the close away from the
-     candle's midpoint, so the entry needs thrust and not only a poke through.
-  6. range: the 14-bar M1 range must reach `min_atr_points`.
+     `min_body_ratio` (0.35), so a doji or a needle both ways is never an entry.
+  5. momentum: RSI(7) on closed M1 candles must already lean the side's way
+     (>= 50 for a BUY, <= 50 for a SELL) without being saturated (beyond 85 /
+     below 15, a candle that has already spent its move).
+  6. range: the 14-bar M1 range must reach `min_atr_points`, so the target is
+     reachable inside the candle's own noise.
 
-A position may be scaled into only while the base position is working (in profit
-or already at breakeven), in the same direction as the trend, at least
-`min_distance_points` away from the last entry, and never on the candle that
-opened it.
+A position may be scaled into only while the book has room, at least
+`min_distance_points` (25) away from the last entry, and never twice on the
+same candle.
+
+`opposite_engulfing` answers the exit side: the last closed M1 candle
+swallowing the one before it in the opposite direction, the early cut-loss
+signal that closes the minus or thin part of the book before the hard stop.
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
 DEFAULTS: dict[str, Any] = {
-    "breakout_bars": 10,
     "min_atr_points": 12,
     "m5_fast_ema": 9,
-    "m5_slow_ema": 21,
-    "m5_require_cross": True,
+    "m5_use_slope": False,
     "m5_min_slope_points": 0.0,
-    "rsi_period": 14,
-    "rsi_buy_min": 52.0,
-    "rsi_sell_max": 48.0,
-    "min_body_ratio": 0.45,
-    "min_push_ratio": 0.25,
+    "rsi_period": 7,
+    "rsi_buy_min": 50.0,
+    "rsi_sell_max": 50.0,
+    "rsi_overbought": 85.0,
+    "rsi_oversold": 15.0,
+    "min_body_ratio": 0.35,
 }
 
 PYRAMID_DEFAULTS: dict[str, Any] = {
     "enabled": True,
     "max_positions": 3,
-    "min_distance_points": 70.0,
-    "require_first_in_profit": True,
+    "min_distance_points": 25.0,
+    "require_first_in_profit": False,
 }
 
 
@@ -76,7 +84,7 @@ def body_ratio(bar: Any) -> float:
     return abs(float(bar["close"]) - float(bar["open"])) / span
 
 
-def rsi(closes: Sequence[float], period: int = 14) -> float:
+def rsi(closes: Sequence[float], period: int = 7) -> float:
     """Wilder's RSI on closed candles; 50 when there is nothing to measure."""
     if len(closes) <= period:
         return 50.0
@@ -94,44 +102,31 @@ def rsi(closes: Sequence[float], period: int = 14) -> float:
     return 100.0 - (100.0 / (1.0 + rs))
 
 
-def m5_trend(
+def m5_side(
     m5_closes: Sequence[float],
+    price: float,
     fast: int = 9,
-    slow: int = 21,
+    use_slope: bool = False,
     min_slope_points: float = 0.0,
     point: float = 0.01,
-    require_cross: bool = True,
 ) -> tuple[str, dict[str, float]]:
-    """UP, DOWN or FLAT from the last two closed M5 candles' EMAs.
-
-    `require_cross` is the slow gate: with it off, the fast EMA's own slope and
-    the price on the fast EMA's side decide, which is the light reading the
-    operator asked for."""
-    if len(m5_closes) < slow + 2:
-        return "FLAT", {"fast": 0.0, "slow": 0.0, "slope_points": 0.0}
-    fast_series = ema(list(m5_closes)[:-1], fast)
-    slow_series = ema(list(m5_closes)[:-1], slow)
-    if len(fast_series) < 2 or len(slow_series) < 2:
-        return "FLAT", {"fast": 0.0, "slow": 0.0, "slope_points": 0.0}
-    fast_now = fast_series[-1]
-    slow_now = slow_series[-1]
-    slope = fast_series[-1] - fast_series[-2]
-    slope_points = slope / point if point else 0.0
-    price = float(m5_closes[-2])
-    detail = {
-        "fast": fast_now,
-        "slow": slow_now,
-        "slope_points": slope_points,
-    }
-    if not require_cross:
-        if slope_points > min_slope_points and price >= fast_now:
-            return "UP", detail
-        if slope_points < -min_slope_points and price <= fast_now:
-            return "DOWN", detail
+    """UP, DOWN or FLAT from one price against the fast EMA of the closed M5
+    candles. `price` is the M1 close the entry would ride; the one trend filter
+    is which side of the EMA it is on. With `use_slope` on, the EMA must also
+    lean the same way by at least `min_slope_points`."""
+    if len(m5_closes) < fast + 2:
+        return "FLAT", {"ema": 0.0, "slope_points": 0.0}
+    series = ema(list(m5_closes), fast)
+    if len(series) < 2:
+        return "FLAT", {"ema": 0.0, "slope_points": 0.0}
+    now = series[-1]
+    slope_points = (series[-1] - series[-2]) / point if point else 0.0
+    detail = {"ema": now, "slope_points": slope_points}
+    if use_slope and abs(slope_points) < min_slope_points:
         return "FLAT", detail
-    if fast_now > slow_now and slope_points > min_slope_points:
+    if price > now and (not use_slope or slope_points > 0):
         return "UP", detail
-    if fast_now < slow_now and slope_points < -min_slope_points:
+    if price < now and (not use_slope or slope_points < 0):
         return "DOWN", detail
     return "FLAT", detail
 
@@ -143,73 +138,87 @@ def predict(
     cfg: dict[str, Any] | None = None,
     pyramid: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The side for the next M1 candle, or the reason there is none.
+    """The side for the M1 candle now opening, or the reason there is none.
 
-    `m1_rates` and `m5_rates` are the terminal's own rows (the last row may be
-    the candle still forming, so M5 is read up to the last closed one)."""
-    span = int(setting(cfg, "breakout_bars"))
-    if not m1_rates or not m5_rates or len(m1_rates) < span + 25 or len(m5_rates) < 30:
+    `m1_rates` and `m5_rates` are the terminal's own rows, whose last row is
+    the candle still forming; every read here is on the closed candles before
+    it, so an answer never changes while the candle it came from runs."""
+    if not m1_rates or not m5_rates \
+            or len(m1_rates) < 46 or len(m5_rates) < int(setting(cfg, "m5_fast_ema")) + 6:
         return {"side": None, "reason": "WARMUP", "quality": {}}
 
-    highs = [float(r["high"]) for r in m1_rates]
-    lows = [float(r["low"]) for r in m1_rates]
-    closes = [float(r["close"]) for r in m1_rates]
-    last = m1_rates[-1]
+    m1_closed = m1_rates[:-1]
+    closes = [float(r["close"]) for r in m1_closed]
+    highs = [float(r["high"]) for r in m1_closed]
+    lows = [float(r["low"]) for r in m1_closed]
+    last = m1_closed[-1]
+    open_ = float(last["open"])
     close = closes[-1]
 
-    prior_high = max(highs[-(span + 1):-1])
-    prior_low = min(lows[-(span + 1):-1])
-    side = "BUY" if close > prior_high else "SELL" if close < prior_low else None
+    side = "BUY" if close > open_ else "SELL" if close < open_ else None
     if side is None:
-        return {"side": None, "reason": "NO_BREAKOUT", "quality": {}}
+        return {"side": None, "reason": "FLAT_CANDLE", "quality": {}}
 
-    atr_points = sum(highs[i] - lows[i] for i in range(-14, 0)) / 14.0 / point
-    if atr_points < float(setting(cfg, "min_atr_points")):
-        return {"side": None, "reason": "ATR_BLOCK", "quality": {"atr_points": atr_points}}
-
-    trend, trend_detail = m5_trend(
-        [float(r["close"]) for r in m5_rates],
-        int(setting(cfg, "m5_fast_ema")),
-        int(setting(cfg, "m5_slow_ema")),
-        float(setting(cfg, "m5_min_slope_points")),
-        point,
-        bool(setting(cfg, "m5_require_cross")),
-    )
-    quality: dict[str, Any] = {
-        "atr_points": round(atr_points, 1),
-        "trend": trend,
-        "trend_fast": round(trend_detail.get("fast", 0.0), 2),
-        "trend_slow": round(trend_detail.get("slow", 0.0), 2),
-        "trend_slope_points": round(trend_detail.get("slope_points", 0.0), 1),
-    }
-    if (side == "BUY" and trend != "UP") or (side == "SELL" and trend != "DOWN"):
-        return {"side": None, "reason": "M5_TREND_BLOCK", "quality": quality}
+    quality: dict[str, Any] = {"candle_close": round(close, 2)}
 
     body = body_ratio(last)
     quality["body_ratio"] = round(body, 3)
     if body < float(setting(cfg, "min_body_ratio")):
         return {"side": None, "reason": "DOJI_BLOCK", "quality": quality}
 
+    trend, trend_detail = m5_side(
+        [float(r["close"]) for r in m5_rates[:-1]],
+        close,
+        int(setting(cfg, "m5_fast_ema")),
+        bool(setting(cfg, "m5_use_slope")),
+        float(setting(cfg, "m5_min_slope_points")),
+        point,
+    )
+    quality["trend"] = trend
+    quality["trend_ema"] = round(trend_detail.get("ema", 0.0), 2)
+    quality["trend_slope_points"] = round(trend_detail.get("slope_points", 0.0), 1)
+    if (side == "BUY" and trend != "UP") or (side == "SELL" and trend != "DOWN"):
+        return {"side": None, "reason": "M5_TREND_BLOCK", "quality": quality}
+
+    atr_points = sum(highs[i] - lows[i] for i in range(-14, 0)) / 14.0 / point
+    quality["atr_points"] = round(atr_points, 1)
+    if atr_points < float(setting(cfg, "min_atr_points")):
+        return {"side": None, "reason": "ATR_BLOCK", "quality": quality}
+
     value = rsi(closes, int(setting(cfg, "rsi_period")))
     quality["rsi"] = round(value, 1)
-    if side == "BUY" and value < float(setting(cfg, "rsi_buy_min")):
-        return {"side": None, "reason": "RSI_BLOCK", "quality": quality}
-    if side == "SELL" and value > float(setting(cfg, "rsi_sell_max")):
-        return {"side": None, "reason": "RSI_BLOCK", "quality": quality}
+    if side == "BUY":
+        if value < float(setting(cfg, "rsi_buy_min")):
+            return {"side": None, "reason": "RSI_BLOCK", "quality": quality}
+        if value > float(setting(cfg, "rsi_overbought")):
+            return {"side": None, "reason": "RSI_EXTREME", "quality": quality}
+    else:
+        if value > float(setting(cfg, "rsi_sell_max")):
+            return {"side": None, "reason": "RSI_BLOCK", "quality": quality}
+        if value < float(setting(cfg, "rsi_oversold")):
+            return {"side": None, "reason": "RSI_EXTREME", "quality": quality}
 
-    high = float(last["high"])
-    low = float(last["low"])
-    candle_range = high - low
-    push = abs(close - (high + low) / 2.0) / candle_range if candle_range > 0 else 0.0
-    quality["push_ratio"] = round(push, 3)
-    pushing = (close > (high + low) / 2.0) if side == "BUY" else (close < (high + low) / 2.0)
-    if not pushing or push < float(setting(cfg, "min_push_ratio")):
-        return {"side": None, "reason": "PUSH_BLOCK", "quality": quality}
-
-    quality["breakout_points"] = round(
-        (close - prior_high) / point if side == "BUY" else (prior_low - close) / point, 1
-    )
+    quality["points_from_open"] = round((close - open_) / point, 1)
     return {"side": side, "reason": "PREDICT_" + side, "quality": quality}
+
+
+def opposite_engulfing(m1_rates: Sequence[Any], side: str) -> bool:
+    """Whether the last closed M1 candle swallowed the one before it against
+    `side` — a full-bodied opposite candle, the early cut-loss signal."""
+    if len(m1_rates) < 3:
+        return False
+    prev, last = m1_rates[-3], m1_rates[-2]
+    p_top = max(float(prev["open"]), float(prev["close"]))
+    p_bot = min(float(prev["open"]), float(prev["close"]))
+    l_open = float(last["open"])
+    l_close = float(last["close"])
+    if l_close == l_open or p_top <= p_bot:
+        return False
+    if l_close > l_open:
+        engulf = l_open <= p_bot and l_close >= p_top
+        return bool(engulf) and side == "SELL"
+    engulf = l_open >= p_top and l_close <= p_bot
+    return bool(engulf) and side == "BUY"
 
 
 def can_pyramid(
@@ -233,7 +242,7 @@ def can_pyramid(
     base = positions[0]
     if str(base.get("side")) != side:
         return False, "SIDE_MISMATCH"
-    if bool(cfg.get("require_first_in_profit", True)):
+    if bool(cfg.get("require_first_in_profit", False)):
         working = float(base.get("profit") or 0) > 0
         opened = float(base.get("open") or 0)
         stop = float(base.get("sl") or 0)
@@ -242,7 +251,7 @@ def can_pyramid(
             return False, "BASE_NOT_IN_PROFIT"
     last = positions[-1]
     distance_points = abs(float(price) - float(last.get("open") or 0)) / point
-    if distance_points < float(cfg.get("min_distance_points", 70)):
+    if distance_points < float(cfg.get("min_distance_points", 25)):
         return False, "TOO_CLOSE"
     last_candle = float(last.get("time") or last.get("candle_time") or 0)
     if candle_time and last_candle and last_candle == float(candle_time):
