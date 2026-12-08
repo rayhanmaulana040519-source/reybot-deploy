@@ -1,0 +1,15 @@
+{
+  "name": "REYBOT // Quant Intelligence HUD",
+  "short_name": "REYBOT",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#04060a",
+  "theme_color": "#04060a",
+  "description": "REYBOT — the execution host HUD of the live MT5 cent book (XAUUSDc, HFM).",
+  "icons": [
+    { "src": "favicon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}
