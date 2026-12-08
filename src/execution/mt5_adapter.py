@@ -293,6 +293,8 @@ class Store:
             "trades_today": 0,
             "closed": [],
             "halted": "",
+            "win_streak": 0,
+            "best_win_streak": 0,
             "last_loss_at": 0.0,
             "last_trade_at": 0.0,
             "last_error": "",
