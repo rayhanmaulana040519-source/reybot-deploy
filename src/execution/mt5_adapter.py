@@ -255,6 +255,24 @@ class Policy:
         return str(self.raw.get("strategy", {}).get("entry_timeframe", "1m"))
 
     @property
+    def strategy_mode(self) -> str:
+        """PREDICT (the per-candle family) or GRID_BASKET (XAU Grid Basket
+        v1.11: flat layers, basket TP and trailing, no per-position stop)."""
+        return str(self.raw.get("strategy", {}).get("mode", "PREDICT"))
+
+    @property
+    def grid_cfg(self) -> dict[str, Any]:
+        return dict(self.raw.get("grid", {}))
+
+    @property
+    def basket_cfg(self) -> dict[str, Any]:
+        return dict(self.raw.get("basket", {}))
+
+    @property
+    def lot_ladder(self) -> dict[str, Any]:
+        return dict(self.raw.get("lot_ladder", {}))
+
+    @property
     def candle_decision_timeframe(self) -> int:
         return MT5.TIMEFRAME_M15 if self.entry_timeframe == "15m" else MT5.TIMEFRAME_M1
 
@@ -1036,6 +1054,255 @@ def maybe_dump_history(policy: Policy, store: Store) -> None:
             log("wa", f"history dump {symbol} failed — {redact(str(exc))}")
 
 
+def grid_indicators(policy: Policy) -> dict[str, float] | None:
+    """M1 EMA(15), EMA(40) and RSI(14) for the Grid Basket entry and layer
+    rules — read on the closed candles, so an answer never changes mid-bar."""
+    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 120)
+    if rates is None or len(rates) < 60:
+        return None
+    cfg = policy.strategy_cfg
+    closes = [float(r["close"]) for r in list(rates)[:-1]]
+    if len(closes) < int(cfg.get("ema_slow", 40)) + 2:
+        return None
+    return {
+        "ema_fast": ema(closes, int(cfg.get("ema_fast", 15)))[-1],
+        "ema_slow": ema(closes, int(cfg.get("ema_slow", 40)))[-1],
+        "rsi": rsi(closes, int(cfg.get("rsi_period", 14))),
+        "last_close": closes[-1],
+    }
+
+
+def open_grid_order(policy: Policy, store: Store, side: str, lots: float,
+                    tick: Any, layer: int, first: bool) -> None:
+    """One naked grid layer: no stop, no target — the basket closes it."""
+    info = MT5.symbol_info(policy.symbol)
+    if info is None:
+        return
+    account = MT5.account_info()
+    if account is None or not bool(account.trade_allowed):
+        log("wa", "account does not allow trading — no grid order sent")
+        return
+    is_buy = side == "BUY"
+    price = float(tick.ask if is_buy else tick.bid)
+    req = {
+        "action": MT5.TRADE_ACTION_DEAL,
+        "symbol": policy.symbol,
+        "volume": lots,
+        "type": MT5.ORDER_TYPE_BUY if is_buy else MT5.ORDER_TYPE_SELL,
+        "price": price,
+        "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
+        "magic": policy.magic,
+        "comment": f"grid {layer}"[:31],
+    }
+    res = None
+    for filling in fill_modes(info):
+        req["type_filling"] = filling
+        res = MT5.order_send(req)
+        if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
+            break
+        if getattr(res, "retcode", 0) != 10030:
+            break
+    if res is None or res.retcode != MT5.TRADE_RETCODE_DONE:
+        log("er", f"grid order refused — retcode {getattr(res, 'retcode', 'none')} "
+                  f"({getattr(res, 'comment', '')})")
+        return
+    store.data["trades_today"] = int(store.data.get("trades_today", 0)) + 1
+    store.data["last_trade_at"] = time.time()
+    if first:
+        store.data["grid_cycle"] = {"side": side, "layers": 1, "last_price": price,
+                                    "last_at": time.time(), "opened_at": now_utc().isoformat()}
+        store.data["grid_peak_basket"] = 0.0
+    else:
+        cycle = store.data.get("grid_cycle") or {}
+        cycle.update({"side": side, "layers": layer, "last_price": price,
+                      "last_at": time.time()})
+        store.data["grid_cycle"] = cycle
+    store.save()
+    log("ok", f"{'CYCLE ' if first else 'LAYER '}{layer} {side} {lots} {policy.symbol} "
+              f"at {price} · no SL/TP · basket closes it")
+    send_telegram(f"<b>REYBOT · GRID {'CYCLE' if first else 'LAYER ' + str(layer)}</b>\n"
+                  f"{policy.symbol} · {side} {lots} lot at {price}\n"
+                  f"no SL/TP — basket TP / trailing / DD guard manage it")
+
+
+def run_grid_cycle(policy: Policy, store: Store, armed: bool,
+                   snap: dict[str, Any], info: Any, tick: Any) -> None:
+    """XAU Grid Basket v1.11 — the operator's own design, executed as written:
+    one flat 0.01-lot cycle starter on the M1 EMA(15)/EMA(40)/RSI(14) rules,
+    up to 10 layers 80 points apart, no per-position SL/TP, the basket closed
+    by its own take profit, its trailing lock, or the drawdown guard."""
+    grid = policy.grid_cfg
+    basket_cfg = policy.basket_cfg
+    ladder = policy.lot_ladder
+    point = float(info.point)
+    now = time.time()
+    equity = float(snap["equity"])
+
+    positions = [p for p in MT5.positions_get(symbol=policy.symbol) or []
+                 if int(getattr(p, "magic", 0) or 0) == policy.magic]
+    basket = sum(float(p.profit) + float(getattr(p, "swap", 0) or 0) for p in positions)
+    total_lots = sum(float(p.volume) for p in positions)
+    base_target = float(basket_cfg.get("tp_per_001", 0.5))
+    target = base_target * (total_lots / 0.01) if total_lots else base_target
+    peak_basket = float(store.data.get("grid_peak_basket") or 0.0)
+    if basket > peak_basket:
+        store.data["grid_peak_basket"] = round(basket, 2)
+        peak_basket = basket
+
+    spread = (float(tick.ask) - float(tick.bid)) / point
+    server_hour = (int(float(getattr(tick, "time", 0) or 0)) % 86400) / 3600.0
+    in_hours = 1.0 <= server_hour < 23.0
+    spread_ok = spread <= policy.max_spread_points
+    dd_cooling = now < float(store.data.get("dd_cooldown_until") or 0)
+    loss_today = float(store.data.get("day_start_equity", equity) or 0) - equity
+    daily_broken = loss_today >= policy.daily_loss_cap
+    max_dd = float(policy.raw.get("guards", {}).get("max_drawdown_pct", 20))
+    peak_equity = float(store.data.get("peak_equity") or 0)
+    dd_now = (peak_equity - equity) / peak_equity * 100.0 if peak_equity > 0 else 0.0
+
+    status = (f"layers {len(positions)}/{grid.get('max_orders', 10)} · basket {basket:+.2f} "
+              f"(target {target:+.2f}, peak {peak_basket:+.2f}) · spread {spread:.0f} · "
+              f"hour {server_hour:.1f}")
+    stamp = f"{len(positions)}:{round(basket, 2)}:{round(spread)}:{in_hours}:{dd_cooling}:{daily_broken}"
+    if stamp != store.data.get("logged_grid"):
+        store.data["logged_grid"] = stamp
+        ind = grid_indicators(policy)
+        ind_text = ""
+        if ind:
+            ind_text = (f" · EMA15 {ind['ema_fast']:.2f} · EMA40 {ind['ema_slow']:.2f} · "
+                        f"RSI14 {ind['rsi']:.1f}")
+        log("ok", f"grid cycle · {status}{ind_text}")
+
+    # 1. the drawdown cut closes the whole cycle at a known ceiling
+    if positions and peak_equity > 0 and dd_now >= max_dd:
+        log("wa", f"grid drawdown cut — {dd_now:.1f}% from peak {peak_equity:.2f} · "
+                  f"closing {len(positions)} layer(s) · cooldown "
+                  f"{policy.raw.get('guards', {}).get('drawdown_cooldown_seconds', 2700)}s")
+        for p in positions:
+            close_position(policy, p, "DD_CUT", store)
+        store.data["dd_cooldown_until"] = now + float(
+            policy.raw.get("guards", {}).get("drawdown_cooldown_seconds", 2700))
+        store.data["grid_cycle"] = {}
+        store.data["grid_peak_basket"] = 0.0
+        store.save()
+        return
+    if positions:
+        # 2. basket trailing: armed above 1.5x target, locked at 65% of peak
+        trail_arm = target * float(basket_cfg.get("trail_arm_multiple", 1.5))
+        giveback = float(basket_cfg.get("trail_giveback_pct", 65)) / 100.0
+        if peak_basket > trail_arm and basket <= peak_basket * giveback:
+            log("ok", f"basket trail — peak {peak_basket:.2f} gave back to {basket:.2f} "
+                      f"(65% lock) · closing {len(positions)} layer(s)")
+            for p in positions:
+                close_position(policy, p, "BASKET_TRAIL", store)
+            store.data["grid_cycle"] = {}
+            store.data["grid_peak_basket"] = 0.0
+            store.save()
+            return
+        # 3. basket take profit
+        if basket >= target:
+            log("ok", f"basket TP — {basket:.2f} >= {target:.2f} · closing "
+                      f"{len(positions)} layer(s)")
+            for p in positions:
+                close_position(policy, p, "BASKET_TP", store)
+            store.data["grid_cycle"] = {}
+            store.data["grid_peak_basket"] = 0.0
+            store.save()
+            return
+
+    # the gates every new order must pass
+    if not in_hours:
+        store.save()
+        return
+    if not spread_ok or dd_cooling or daily_broken:
+        why = "DD_COOLDOWN" if dd_cooling else ("DAILY_CAP" if daily_broken else "SPREAD")
+        if store.data.get("logged_hold") != why:
+            store.data["logged_hold"] = why
+            log("wa", f"grid orders held — {why} · basket {basket:+.2f} USC")
+        store.save()
+        return
+    if not armed:
+        if store.data.get("logged_hold") != "UNARMED":
+            store.data["logged_hold"] = "UNARMED"
+            log("wa", "grid orders held — MT5_LIVE_ARMED is not true")
+        store.save()
+        return
+
+    ind = grid_indicators(policy)
+    if ind is None:
+        store.save()
+        return
+
+    # the lot ladder: flat 0.01 per layer, +0.01 per 40% balance growth, capped
+    start_lot = float(ladder.get("start_lot", 0.01))
+    cap_lot = float(ladder.get("max_lot_per_order", 0.05))
+    step_pct = float(ladder.get("balance_step_for_lot", 40))
+    ref = float(policy.raw.get("account", {}).get("reference_equity_usc", 0) or 0)
+    balance = float(MT5.account_info().balance) if MT5.account_info() else equity
+    growth_pct = (balance / ref - 1.0) * 100.0 if ref > 0 else 0.0
+    lot = min(cap_lot, round(start_lot + int(max(0.0, growth_pct) / step_pct) * start_lot, 2))
+
+    # the free-margin check: (free - needed) >= needed * 3
+    margin_needed = 0.0
+    try:
+        margin_needed = float(MT5.order_calc_margin(
+            MT5.ORDER_TYPE_BUY, policy.symbol, lot, float(tick.ask)) or 0)
+    except Exception:
+        margin_needed = 0.0
+    free_margin = float(snap.get("margin_free") or 0)
+    free_margin_ok = margin_needed <= 0 or \
+        (free_margin - margin_needed) >= margin_needed * 3.0
+
+    if not positions:
+        side = None
+        if ind["last_close"] > ind["ema_slow"] and ind["ema_fast"] > ind["ema_slow"] \
+                and 45.0 <= ind["rsi"] <= 72.0:
+            side = "BUY"
+        elif ind["last_close"] < ind["ema_slow"] and ind["ema_fast"] < ind["ema_slow"] \
+                and 28.0 <= ind["rsi"] <= 55.0:
+            side = "SELL"
+        if side is None:
+            store.save()
+            return
+        if not free_margin_ok:
+            if store.data.get("logged_hold") != "MARGIN":
+                store.data["logged_hold"] = "MARGIN"
+                log("wa", f"cycle entry held — free margin below the 3x cushion "
+                          f"(need {margin_needed:.2f}, free {free_margin:.2f})")
+            store.save()
+            return
+        open_grid_order(policy, store, side, lot, tick, 1, first=True)
+        store.save()
+        return
+
+    # the layer rules of the active cycle
+    cycle = store.data.get("grid_cycle") or {}
+    side = str(cycle.get("side") or ("BUY" if positions[0].type == 0 else "SELL"))
+    layers = len(positions)
+    last_price = float(cycle.get("last_price") or positions[-1].price_open)
+    gap_ok = now - float(cycle.get("last_at") or 0) >= float(grid.get("min_seconds_between", 15))
+    step = float(grid.get("grid_step_points", 80)) * point
+    if side == "BUY":
+        level_ok = float(tick.bid) <= last_price - step
+        rsi_ok = ind["rsi"] > float(grid.get("rsi_buy_layer_min", 22))
+    else:
+        level_ok = float(tick.ask) >= last_price + step
+        rsi_ok = ind["rsi"] < float(grid.get("rsi_sell_layer_max", 78))
+    can_layer = layers < int(grid.get("max_orders", 10))
+    if not can_layer:
+        store.save()
+        return
+    if not gap_ok or not level_ok or not rsi_ok or not free_margin_ok:
+        if not free_margin_ok and store.data.get("logged_hold") != "MARGIN":
+            store.data["logged_hold"] = "MARGIN"
+            log("wa", f"layer held — free margin below the 3x cushion "
+                      f"(need {margin_needed:.2f}, free {free_margin:.2f})")
+        store.save()
+        return
+    open_grid_order(policy, store, side, lot, tick, layers + 1, first=False)
+    store.save()
+
+
 def boot_book(policy: Policy, store: Store, armed: bool) -> None:
     global LOG_TAG
     LOG_TAG = policy.symbol
@@ -1044,6 +1311,29 @@ def boot_book(policy: Policy, store: Store, armed: bool) -> None:
     store.save()
     log("ok", f"policy {policy.raw.get('policy_id')} · {policy.symbol} · lots {policy.lots} · "
               f"live_armed={armed}")
+    if policy.strategy_mode == "GRID_BASKET":
+        g = policy.grid_cfg
+        b = policy.basket_cfg
+        ladder = policy.lot_ladder
+        gd = policy.raw.get("guards", {})
+        st = policy.strategy_cfg
+        log("ok", f"mode · {st.get('version', 'XAU Grid Basket')} · direction "
+                  f"{st.get('direction', 'BOTH')} · magic {policy.magic} · no per-position SL/TP")
+        log("ok", f"entry · M1 EMA{st.get('ema_fast', 15)}/EMA{st.get('ema_slow', 40)} · RSI{st.get('rsi_period', 14)} "
+                  f"BUY {st.get('rsi_buy_min', 45)}-{st.get('rsi_buy_max', 72)} · "
+                  f"SELL {st.get('rsi_sell_min', 28)}-{st.get('rsi_sell_max', 55)} · "
+                  f"hours {st.get('operating_hours_server', [1, 23])[0]:02d}-"
+                  f"{st.get('operating_hours_server', [1, 23])[1]:02d} server")
+        log("ok", f"grid · max {g.get('max_orders', 10)} layers x 0.01 lot · step "
+                  f"{g.get('grid_step_points', 80)} pts · gap {g.get('min_seconds_between', 15)}s · "
+                  f"layer RSI {'>' + str(g.get('rsi_buy_layer_min', 22)) + '/<' + str(g.get('rsi_sell_layer_max', 78))}")
+        log("ok", f"basket · TP {b.get('tp_per_001', 0.5)} USC per 0.01 lot · trail arm "
+                  f"{b.get('trail_arm_multiple', 1.5)}x target · lock at {b.get('trail_giveback_pct', 65)}% of peak")
+        log("ok", f"guards · spread <= {gd.get('max_spread_points', 55)} · free margin cushion "
+                  f"{gd.get('min_free_margin_pct', 300)}% · DD cut {gd.get('max_drawdown_pct', 20)}% "
+                  f"+ cooldown {gd.get('drawdown_cooldown_seconds', 2700)}s · lot ladder "
+                  f"+0.01 per {ladder.get('balance_step_for_lot', 40)}% (cap {ladder.get('max_lot_per_order', 0.05)})")
+        return
     log("ok", f"risk · stop {policy.stop_points[0]:.0f}-{policy.stop_points[1]:.0f} pts · "
               f"tp {policy.take_profit_range[0]:.0f}-{policy.take_profit_range[1]:.0f} pts · "
               f"breakeven +{policy.breakeven_points:.0f} (SL entry+{policy.breakeven_offset:.0f}) · "
@@ -1148,6 +1438,10 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
             maybe_dump_history(policy, store)
         info = MT5.symbol_info(policy.symbol)
         tick = MT5.symbol_info_tick(policy.symbol)
+        if policy.strategy_mode == "GRID_BASKET":
+            run_grid_cycle(policy, store, armed, snap, info, tick)
+            store.save()
+            return
         reasons = Guard.evaluate(policy, store, info, tick, snap["equity"])
         store.data["last_error"] = ",".join(reasons)
         # the open book is managed whatever the guard says: a breakeven
