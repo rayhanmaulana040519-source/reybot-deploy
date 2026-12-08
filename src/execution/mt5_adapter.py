@@ -1067,7 +1067,7 @@ def grid_indicators(policy: Policy) -> dict[str, float] | None:
     return {
         "ema_fast": ema(closes, int(cfg.get("ema_fast", 15)))[-1],
         "ema_slow": ema(closes, int(cfg.get("ema_slow", 40)))[-1],
-        "rsi": rsi(closes, int(cfg.get("rsi_period", 14))),
+        "rsi": rsi_of(closes, int(cfg.get("rsi_period", 14))),
         "last_close": closes[-1],
     }
 
