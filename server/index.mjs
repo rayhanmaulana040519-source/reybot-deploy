@@ -575,8 +575,21 @@ server.listen(PORT, HOST, () => {
   console.log('REYBOT SERVER · ' + HOST + ':' + PORT + ' · ' + ready + '/' + slots.length +
     ' KEY(S) · ' + seen + ' ENV NAME(S) DEFINED · ' + MODEL + ' · LIVE EXECUTION DISABLED');
   runtime.start().then(async (status) => {
-    const mt5State = await readMt5State();
-    telegram.mt5 = mt5State ? Object.assign({ available: true }, mt5State) : { available: false };
+    /* read on demand, not once: the guest writes its book as it trades, so a
+       snapshot taken at boot would answer /status with yesterday's numbers */
+    telegram.mt5 = async () => {
+      const s = await readMt5State();
+      if (!s) return { available: false };
+      const book = s.state || {};
+      const account = book.account || {};
+      return Object.assign({}, account, {
+        available: true,
+        symbol: s.symbol || account.symbol,
+        live_armed: s.live_armed === true || book.live_armed === true,
+        trades_today: book.trades_today || 0,
+        last_error: book.last_error || ''
+      });
+    };
     if (status && status.locked) {
       console.error('REYBOT SERVER · PAPER RUNTIME LOCKED — ' + status.lock_reason);
       return null;

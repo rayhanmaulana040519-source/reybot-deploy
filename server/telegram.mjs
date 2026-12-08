@@ -74,22 +74,29 @@ export class TelegramWorker {
     return answer;
   }
 
-  /* the MT5 cent account, when the bridge has written its state */
-  mt5Text() {
-    const s = this.mt5 || null;
+  /* the MT5 cent account, read from the guest's state when /status is asked */
+  async mt5Text() {
+    let s = this.mt5 || null;
+    if (typeof s === 'function') {
+      try { s = await s(); } catch (e) { s = null; }
+    }
     if (!s || !s.available) {
       return 'MT5 HFM CENT · ' + (s && s.last_error ? 'NOT READY (' + s.last_error + ')' : 'BRIDGE OFF');
     }
+    const num = (v) => Number(v) || 0;
     const rows = (s.positions || []).map((p) =>
-      '· ' + p.type + ' ' + p.volume + ' @ ' + Number(p.price_open).toFixed(2) +
-      ' · SL ' + Number(p.sl).toFixed(2) + ' · ' + Number(p.profit).toFixed(2) + ' USC');
+      '· ' + p.type + ' ' + p.volume + ' @ ' + num(p.price_open).toFixed(2) +
+      ' · SL ' + num(p.sl).toFixed(2) + ' · ' + num(p.profit).toFixed(2) + ' USC');
     return [
-      '<b>REYBOT · MT5 HFM CENT · ' + s.symbol + ' · LIVE</b>',
-      'EQUITY ' + Number(s.equity).toFixed(2) + ' USC (≈ Rp ' + Number(s.approx_idr).toLocaleString('id-ID') + ')',
-      'BALANCE ' + Number(s.balance).toFixed(2) + ' USC · MARGIN ' + Number(s.margin).toFixed(2) +
-        ' · FREE ' + Number(s.margin_free).toFixed(2),
-      'SPREAD ' + Number(s.spread_points).toFixed(0) + ' POINTS · LEVERAGE 1:' + Number(s.leverage),
-      rows.length ? 'POSITIONS\n' + rows.join('\n') : 'NO OPEN POSITION'
+      '<b>REYBOT · MT5 HFM CENT · ' + (s.symbol || 'XAUUSDc') + ' · ' +
+        (s.live_armed ? 'ORDERS ARMED' : 'ORDERS UNARMED') + '</b>',
+      'EQUITY ' + num(s.equity).toFixed(2) + ' USC (≈ Rp ' + num(s.approx_idr).toLocaleString('id-ID') + ')',
+      'BALANCE ' + num(s.balance).toFixed(2) + ' USC · MARGIN ' + num(s.margin).toFixed(2) +
+        ' · FREE ' + num(s.margin_free).toFixed(2),
+      'SPREAD ' + num(s.spread_points).toFixed(0) + ' POINTS · LEVERAGE 1:' + num(s.leverage) +
+        ' · ' + num(s.trades_today) + ' TRADE(S) TODAY',
+      rows.length ? 'POSITIONS\n' + rows.join('\n') : 'NO OPEN POSITION' +
+        (s.last_error ? '\nGUARD ' + s.last_error : '')
     ].join('\n');
   }
 
@@ -168,7 +175,7 @@ export class TelegramWorker {
       await this.send('REYBOT · RUNTIME NOT MOUNTED');
       return command;
     }
-    if (command === '/status') await this.send(this.statusText() + '\n\n' + this.mt5Text());
+    if (command === '/status') await this.send(this.statusText() + '\n\n' + await this.mt5Text());
     else if (command === '/pnl') await this.send(this.pnlText());
     else if (command === '/model') await this.send(await this.modelText());
     else if (command === '/pause') {
