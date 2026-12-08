@@ -274,6 +274,12 @@ class Policy:
         return int(self.raw.get("guards", {}).get("rollover_block_minutes", 15))
 
     @property
+    def equity_floor_pct(self) -> float:
+        """The account-level circuit breaker: when equity falls this far below
+        its peak since funding, the book disarms itself and asks for help."""
+        return float(self.raw.get("guards", {}).get("equity_floor_pct", 25))
+
+    @property
     def strategy_cfg(self) -> dict[str, Any]:
         """The candle prediction rules, read straight from this document."""
         return dict(self.raw.get("strategy", {}))
@@ -1118,6 +1124,26 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
         store.roll_day(snap["equity"])
         store.data["equity"] = snap["equity"]
         store.data["account"] = snap
+        # the account-level circuit breaker: equity is shared by every book on
+        # this account, so each book checks the same floor and disarms itself
+        # when it breaks — a losing stretch ends at a known ceiling, not at
+        # the bottom of the account
+        equity_now = float(snap["equity"])
+        peak = float(store.data.get("peak_equity") or 0)
+        if equity_now > peak:
+            store.data["peak_equity"] = round(equity_now, 2)
+            peak = equity_now
+        if peak > 0 and not store.data.get("disarm_reason"):
+            floor = peak * (1.0 - policy.equity_floor_pct / 100.0)
+            if equity_now <= floor:
+                reason = (f"EQUITY_FLOOR — equity {equity_now:.2f} USC fell to "
+                          f"{policy.equity_floor_pct:.0f}% below its peak {peak:.2f} · "
+                          f"the book disarms itself and waits for the operator")
+                store.data["disarm_reason"] = reason
+                store.data["live_armed"] = False
+                log("wa", reason)
+                send_telegram(f"<b>REYBOT · AUTO-DISARM</b>\n{policy.symbol} · {reason}")
+        armed = armed and not store.data.get("disarm_reason")
         if brain_enabled:
             maybe_dump_history(policy, store)
         info = MT5.symbol_info(policy.symbol)

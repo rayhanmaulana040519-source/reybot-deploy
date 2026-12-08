@@ -67,6 +67,7 @@
     "basket_giveback_usc": "0.30",
     "intrabar_seconds": 15,
     "daily_loss_cap_usc": "160.0",
+    "equity_floor_pct": 25,
     "max_trades_per_day": 20,
     "cooldown_between_entries_seconds": 0,
     "cooldown_after_loss_seconds": 3600,
