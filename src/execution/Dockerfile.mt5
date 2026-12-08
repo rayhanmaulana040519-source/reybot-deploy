@@ -30,7 +30,8 @@ RUN dpkg --add-architecture i386 \
 
 WORKDIR /app
 
-RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 3; wineboot --init || true; timeout 60 wineserver -w || true; wineserver -k || true
+# the prefix is created by the first wine call; wineboot is not run here because
+# it waits on a display server that never exits inside a build layer
 
 RUN wget -q -O /tmp/python.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
     && mkdir -p /wine/drive_c/Python311 \
