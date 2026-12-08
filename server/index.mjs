@@ -599,6 +599,9 @@ server.listen(PORT, HOST, () => {
         symbol: s.symbol || account.symbol,
         live_armed: s.live_armed === true || book.live_armed === true,
         trades_today: book.trades_today || 0,
+        win_streak: book.win_streak || 0,
+        best_win_streak: book.best_win_streak || 0,
+        target_streak: book.target_streak || 5,
         last_error: book.last_error || ''
       });
     };

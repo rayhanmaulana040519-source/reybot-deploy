@@ -224,6 +224,21 @@ class Policy:
         return int(self.raw.get("guards", {}).get("intrabar_seconds", 15))
 
     @property
+    def target_streak(self) -> int:
+        """The operator's objective: this many profitable closes in a row."""
+        return int(self.raw.get("objective", {}).get("target_streak", 5))
+
+    @property
+    def rebuild_confidence(self) -> int:
+        """After a broken streak the brain is asked for this much confidence."""
+        return int(self.raw.get("objective", {}).get("rebuild_confidence", 70))
+
+    @property
+    def rebuild_body_ratio(self) -> float:
+        """…and the fallback trigger needs this strong a candle."""
+        return float(self.raw.get("objective", {}).get("rebuild_body_ratio", 0.5))
+
+    @property
     def strategy_cfg(self) -> dict[str, Any]:
         """The candle prediction rules, read straight from this document."""
         return dict(self.raw.get("strategy", {}))
@@ -312,6 +327,8 @@ class Store:
             self.data["halted"] = ""
             self.data["sl_streak"] = 0
             self.data["sl_streak_side"] = ""
+            # the streak objective is a per-day race; the best streak persists
+            self.data["win_streak"] = 0
         # a day can roll while the account is still unfunded, which leaves that
         # day's opening equity at 0 and makes the daily loss cap unusable; the
         # first funded reading becomes the day's opening equity then
@@ -536,6 +553,7 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {reason} · "
                       f"{float(position.profit):.2f} USC" + ai_note(store))
         side = "BUY" if position.type == 0 else "SELL"
+        note_close_result(policy, store, float(position.profit))
         if float(position.profit) < 0:
             store.data["last_loss_at"] = time.time()
         else:
@@ -615,6 +633,7 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
     streak_side = str(store.data.get("sl_streak_side") or "")
     streak = int(store.data.get("sl_streak") or 0)
     prefer = ("BUY" if streak_side == "SELL" else "SELL") if streak >= 2 else ""
+    wins = int(store.data.get("win_streak") or 0)
     return {
         "as_of": now_utc().isoformat(timespec="seconds"),
         "symbol": policy.symbol,
@@ -632,6 +651,7 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
             "target_usc": policy.basket_target_usc,
         },
         "sl_streak": {"side": streak_side, "count": streak, "prefer": prefer},
+        "win_streak": {"current": wins, "target": policy.target_streak},
         "recent_trades": [
             {"side": t.get("side"), "profit_usc": round(float(t.get("profit") or 0), 2),
              "reason": t.get("reason")}
@@ -717,6 +737,27 @@ def position_protected(row: dict[str, Any], policy: Policy, point: float) -> boo
     opened = float(row.get("open") or 0)
     offset = policy.breakeven_offset * point
     return sl >= opened + offset if row["side"] == "BUY" else sl <= opened - offset
+
+
+def note_close_result(policy: Policy, store: Store, profit: float) -> None:
+    """The streak objective: profitable closes stack — however small — and one
+    losing close resets the count to zero."""
+    if profit > 0:
+        streak = int(store.data.get("win_streak") or 0) + 1
+        store.data["win_streak"] = streak
+        if streak > int(store.data.get("best_win_streak") or 0):
+            store.data["best_win_streak"] = streak
+        if streak >= policy.target_streak:
+            log("ok", f"STREAK {streak}/{policy.target_streak} — the objective is met, "
+                      f"keep pressing the same high-probability continuation")
+        else:
+            log("ok", f"profitable close — streak {streak}/{policy.target_streak}")
+    elif profit < 0:
+        if int(store.data.get("win_streak") or 0) > 0:
+            log("wa", f"streak broken at {int(store.data.get('win_streak') or 0)}/"
+                      f"{policy.target_streak} · a {profit:.2f} USC close — the brain is "
+                      f"asked to rebuild with confidence >= {policy.rebuild_confidence}")
+        store.data["win_streak"] = 0
 
 
 def ai_note(store: Store) -> str:
@@ -863,6 +904,10 @@ def main() -> int:
               f"flip exit {'ON' if policy.candle_flip_exit else 'OFF'}")
     log("ok", f"cadence · entry cooldown {policy.entry_cooldown_seconds}s between orders · "
               f"loss cooldown {policy.cooldown_seconds}s · {policy.max_trades_per_day} trades/day cap")
+    store.data["target_streak"] = policy.target_streak
+    log("ok", f"objective · {policy.target_streak} profitable closes in a row, however small · "
+              f"the brain leads every decision · rebuild after a loss needs AI conf >= "
+              f"{policy.rebuild_confidence} or a bounce / body >= {policy.rebuild_body_ratio:.2f}")
     # The terminal may still be starting, or sitting on its login dialog. This
     # retries instead of exiting: an exit would restart the container in a loop
     # and bury the real reason in the log.
@@ -920,6 +965,9 @@ def main() -> int:
                 else:
                     store.data["sl_streak"] = 1
                     store.data["sl_streak_side"] = side
+                # a server-closed ticket (a stop or a target) still counts for
+                # the streak: its last known profit tells which one it was
+                note_close_result(policy, store, float(row.get("profit") or 0))
             store.data["book_snapshot"] = book
             basket = sum(p["profit"] for p in book)
             peak = float(store.data.get("basket_peak_usc") or 0.0)
@@ -929,6 +977,7 @@ def main() -> int:
                     peak = basket
             else:
                 store.data["basket_peak_usc"] = 0.0
+            wins = int(store.data.get("win_streak") or 0)
             decision = candle_decision(policy)
             store.data["decision"] = decision
             store.data["book_size"] = len(book)
@@ -959,7 +1008,8 @@ def main() -> int:
                           f"rsi {quality.get('rsi', quality.get('rsi_low', 0)):.0f} · "
                           f"m5 slope {quality.get('m5_slope_points', 0):.0f} pts · "
                           f"atr {quality.get('atr_points', 0):.0f} pts · "
-                          f"{len(book)}/{policy.max_positions} in book{ai_tag}")
+                          f"{len(book)}/{policy.max_positions} in book · "
+                          f"streak {wins}/{policy.target_streak}{ai_tag}")
             # the smart candle-flip exit: the last closed M1 candle
             # swallowing the one before it against the book's side takes
             # the minus and thin positions out early, before the hard stop
@@ -1033,24 +1083,59 @@ def main() -> int:
                 store.data["decision"] = {"side": decision["side"], "reason": "ENTRY_COOLDOWN"}
             else:
                 store.data["logged_book"] = ""
-                if not book and (ai_side or (decision["side"] and (not prefer or decision["side"] == prefer))):
-                    side = ai_side or decision["side"]
-                    store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                    open_order(policy, side, store, decision)
-                elif book and (ai_add or (decision["side"] == book[0]["side"]
-                                          and (not prefer or decision["side"] == prefer))):
-                    side = book[0]["side"]
-                    allowed, why = can_pyramid(
-                        book, side,
-                        float(tick.ask if side == "BUY" else tick.bid),
-                        point, policy.pyramid_cfg,
-                        float(store.data.get("last_entry_candle", 0) or 0),
-                    )
-                    if allowed:
+                # THE BRAIN IS THE DECISION MAKER: when it answered this cycle,
+                # its action is followed — HOLD included — and the two-sided
+                # trigger only steps in when no provider answered at all
+                if ai is not None:
+                    if not book and ai_side:
                         store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                        open_order(policy, side, store, decision, pyramid=True)
-                    elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
-                        log("ok", f"pyramid held on {side} — {why}")
+                        open_order(policy, ai_side, store, decision)
+                    elif book and ai_add:
+                        side = book[0]["side"]
+                        allowed, why = can_pyramid(
+                            book, side,
+                            float(tick.ask if side == "BUY" else tick.bid),
+                            point, policy.pyramid_cfg,
+                            float(store.data.get("last_entry_candle", 0) or 0),
+                        )
+                        if allowed:
+                            store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                            open_order(policy, side, store, decision, pyramid=True)
+                        elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                            log("ok", f"pyramid held on {side} — {why}")
+                    # an AI HOLD, or an action the book cannot take, is a wait
+                else:
+                    # no provider answered this cycle: the deterministic trigger
+                    # decides, and a broken streak makes it picky again — only a
+                    # bounce or a body of at least `rebuild_body_ratio` may start
+                    # a new streak (the AI was already told the same thing)
+                    quality = decision.get("quality") or {}
+                    strong = bool(decision["side"]) and (
+                        quality.get("path") == "BOUNCE"
+                        or float(quality.get("body_ratio") or 0) >= policy.rebuild_body_ratio)
+                    if wins == 0 and not strong:
+                        if store.data.get("logged_book") != "REBUILD":
+                            store.data["logged_book"] = "REBUILD"
+                            log("wa", f"rebuild mode — streak broken · waiting for a bounce or a body "
+                                      f">= {policy.rebuild_body_ratio:.2f}")
+                    elif not book and decision["side"] \
+                            and (not prefer or decision["side"] == prefer):
+                        store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                        open_order(policy, decision["side"], store, decision)
+                    elif book and decision["side"] == book[0]["side"] \
+                            and (not prefer or decision["side"] == prefer):
+                        side = book[0]["side"]
+                        allowed, why = can_pyramid(
+                            book, side,
+                            float(tick.ask if side == "BUY" else tick.bid),
+                            point, policy.pyramid_cfg,
+                            float(store.data.get("last_entry_candle", 0) or 0),
+                        )
+                        if allowed:
+                            store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
+                            open_order(policy, side, store, decision, pyramid=True)
+                        elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
+                            log("ok", f"pyramid held on {side} — {why}")
             store.save()
         except Exception as exc:  # keep the loop alive, keep the reason visible
             store.data["last_error"] = redact(str(exc))

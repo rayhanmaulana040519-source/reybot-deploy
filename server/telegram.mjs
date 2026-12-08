@@ -95,6 +95,8 @@ export class TelegramWorker {
         ' · FREE ' + num(s.margin_free).toFixed(2),
       'SPREAD ' + num(s.spread_points).toFixed(0) + ' POINTS · LEVERAGE 1:' + num(s.leverage) +
         ' · ' + num(s.trades_today) + ' TRADE(S) TODAY',
+      'STREAK ' + num(s.win_streak) + '/' + num(s.target_streak || 5) + ' PROFITABLE IN A ROW' +
+        (num(s.best_win_streak) ? ' · BEST ' + num(s.best_win_streak) : ''),
       rows.length ? 'POSITIONS\n' + rows.join('\n') : 'NO OPEN POSITION' +
         (s.last_error ? '\nGUARD ' + s.last_error : '')
     ].join('\n');

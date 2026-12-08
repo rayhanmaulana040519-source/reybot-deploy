@@ -30,16 +30,22 @@ function snapshotPrompt(snap) {
     : 'none';
   const streak = snap.sl_streak || {};
   const basket = snap.basket || {};
+  const wins = snap.win_streak || {};
   const streakText = streak.count >= 2 && streak.side
     ? ' The last ' + streak.count + ' stops were ' + streak.side + 's — PRIORITISE ' + streak.prefer +
       ' setups now: look for the reversal first.'
     : '';
+  const goal = ' THE STREAK OBJECTIVE: stack at least ' + (wins.target || 5) +
+    ' profitable closes in a row — small wins count. Current streak ' + (wins.current || 0) + '. ' +
+    ((wins.current || 0) > 0
+      ? 'While the streak lives, press the same high-probability continuation.'
+      : 'The streak is broken: be picky — only send an action at confidence >= 70 to start a new one.');
   return [
-    'You are the execution brain of a live high-frequency micro-profit scalper on XAUUSDc (HFM cent). Book rules: 0.01 lot per position, at most 10 positions (the first 2 fire immediately, positions 3+ only once the first two sit at breakeven), take profit 55 points, hard stop 115 points, breakeven at +25 points.',
+    'You are the execution brain and the sole decision maker of a live high-frequency micro-profit scalper on XAUUSDc (HFM cent). Book rules: 0.01 lot per position, at most 10 positions (the first 2 fire immediately, positions 3+ only once the first two sit at breakeven), take profit 55 points, hard stop 115 points, breakeven at +25 points.',
     'Decide what to do for the M1 candle that just opened (and, intrabar, whether the open basket should be banked or flipped). Reply with ONLY compact JSON, no markdown:',
     '{"action":"BUY"|"SELL"|"ADD_PYRAMID"|"CLOSE_ALL"|"HOLD","confidence":0-100,"reason":"short price-action reason"}',
-    'BUY and SELL are equal citizens: weigh both directions every time from micro support/resistance on M1 and momentum exhaustion — never just from the colour of the recent candles. Send an action at confidence >= 60.',
-    'BUY/SELL opens or agrees with the book (confidence >= 60). ADD_PYRAMID adds one 0.01 lot to an open book of the same side (15 points apart). CLOSE_ALL exits the whole book early on a sharp reversal, or when the accumulated basket profit has reached +' + (basket.target_usc || 0.9) + ' USC and momentum is fading (confidence >= 60). HOLD waits.' + streakText,
+    'BUY and SELL are equal citizens: weigh both directions every time from micro support/resistance on M1 and momentum exhaustion — never just from the colour of the recent candles. Send an action at confidence >= 60.' + goal + streakText,
+    'BUY/SELL opens or agrees with the book (confidence >= 60). ADD_PYRAMID adds one 0.01 lot to an open book of the same side (15 points apart). CLOSE_ALL exits the whole book early on a sharp reversal, or when the accumulated basket profit has reached +' + (basket.target_usc || 0.9) + ' USC and momentum is fading (confidence >= 60). HOLD waits.',
     'Snapshot ' + String(snap.as_of || '') + ' · equity ' + snap.equity_usc + ' USC · day pnl ' + snap.day_pnl_usc + ' USC · spread ' + snap.spread_points + ' pts',
     'positions: ' + ((snap.positions || []).length ? JSON.stringify(snap.positions) : 'none'),
     'basket: ' + JSON.stringify(basket) + ' · recent closed trades (side profit): ' + recentText,

@@ -27,17 +27,22 @@
     "m1_fast_ema": 9,
     "m5_fast_ema": 9,
     "m5_min_slope_points": 0,
-    "min_body_ratio": 0.30,
+    "min_body_ratio": 0.25,
     "rsi_period": 7,
     "rsi_overbought": 85,
     "rsi_oversold": 15,
-    "rsi_bounce_buy_max": 32,
-    "rsi_bounce_sell_min": 68,
+    "rsi_bounce_buy_max": 35,
+    "rsi_bounce_sell_min": 65,
     "min_rejection_wick": 0.5,
     "candle_flip_exit": true,
     "candle_flip_max_profit_usc": 0,
     "close_on_opposite_candle": false,
     "require_spread_ok": true
+  },
+  "objective": {
+    "target_streak": 5,
+    "rebuild_confidence": 70,
+    "rebuild_body_ratio": 0.5
   },
   "pyramiding": {
     "enabled": true,
@@ -58,8 +63,8 @@
     "basket_giveback_usc": "0.30",
     "intrabar_seconds": 15,
     "daily_loss_cap_usc": "160.0",
-    "max_trades_per_day": 80,
-    "cooldown_between_entries_seconds": 10,
+    "max_trades_per_day": 120,
+    "cooldown_between_entries_seconds": 5,
     "cooldown_after_loss_seconds": 20,
     "fail_closed_on_stale_tick_seconds": 15
   },
@@ -69,6 +74,6 @@
   },
   "promotion": {
     "status": "OPERATOR_ARMED — NO TRACK RECORD",
-    "evidence": "The operator's high-frequency micro-profit mode, 2026-12-08: two 0.01-lot shots fire immediately on a momentum signal, 15 points apart, then positions 3-10 pyramid every 15 points once the first two sit at breakeven (SL snapped to entry+5 at +25 points floating). Take profit 55 points (0.55 USC at contract 1.0), hard stop 115 points (1.15 USC), a 48-point spread guard so the normal 34-40 point spread rarely blocks an entry, 80 trades a day, a 10-second lull between orders and a 20-second cooldown after a loss. The basket quick-bank closes the whole book at +0.90 USC of floating profit once it gives back 0.30 USC from its peak. The AI brain reads every M1 close and, while positions are open, every 15 seconds, at confidence >= 60, equally for BUY and SELL; after two stops on one side it is told to prefer the reversal. A 55-point target against a 40-48 point spread is a thin edge and no profitability is claimed."
+    "evidence": "The operator's high-frequency micro-profit mode, 2026-12-08: two 0.01-lot shots fire immediately on a momentum signal, 15 points apart, then positions 3-10 pyramid every 15 points once the first two sit at breakeven (SL snapped to entry+5 at +25 points floating). Take profit 55 points (0.55 USC at contract 1.0), hard stop 115 points (1.15 USC), a 48-point spread guard so the normal 34-40 point spread rarely blocks an entry, 120 trades a day, a 5-second lull between orders and a 20-second cooldown after a loss. The basket quick-bank closes the whole book at +0.90 USC of floating profit once it gives back 0.30 USC from its peak. THE STREAK OBJECTIVE: the bot aims at five profitable closes in a row, however small — while the streak lives it presses the same high-probability continuation; when a loss breaks it, entries wait for the AI's confidence >= 70 or a bounce / a body of at least 0.5 before a new one starts. The AI brain reads every M1 close and, while positions are open, every 15 seconds, at confidence >= 60, equally for BUY and SELL; after two stops on one side it is told to prefer the reversal. A 55-point target against a 40-48 point spread is a thin edge and no profitability is claimed."
   }
 }
