@@ -154,6 +154,12 @@ class Policy:
         return int(self.raw.get("strategy", {}).get("hold_limit_seconds", 900))
 
     @property
+    def breakout_bars(self) -> int:
+        """How many 1m bars make the range the entry breaks: a shorter range
+        is the aggressive setting, because it breaks more often."""
+        return int(self.raw.get("strategy", {}).get("breakout_bars", 10))
+
+    @property
     def stale_tick_seconds(self) -> int:
         return int(self.raw.get("guards", {}).get("fail_closed_on_stale_tick_seconds", 15))
 
@@ -434,9 +440,16 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
         "magic": MAGIC,
         "comment": f"reybot {reason}"[:31],
-        "type_filling": MT5.ORDER_FILLING_IOC,
     }
-    res = MT5.order_send(req)
+    # a close is a deal too, so it needs the filling mode this symbol takes
+    res = None
+    for filling in fill_modes(info):
+        req["type_filling"] = filling
+        res = MT5.order_send(req)
+        if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
+            break
+        if getattr(res, "retcode", 0) != 10030:
+            break
     if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
         log("ok", f"closed {position.ticket} — {reason}")
         send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {reason} · {float(position.profit):.2f} USC")
@@ -454,19 +467,20 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
 
 
 def momentum_signal(policy: Policy) -> str | None:
-    """A 1m breakout of the last 20 closes with a rising ATR, or None."""
-    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 40)
-    if rates is None or len(rates) < 25:
+    """A 1m breakout of the last `breakout_bars` closes, or None."""
+    span = max(6, policy.breakout_bars)
+    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, span + 20)
+    if rates is None or len(rates) < span + 5:
         return None
     highs = [float(r["high"]) for r in rates]
     lows = [float(r["low"]) for r in rates]
     closes = [float(r["close"]) for r in rates]
     last = closes[-1]
-    prior_high = max(highs[-21:-1])
-    prior_low = min(lows[-21:-1])
+    prior_high = max(highs[-(span + 1):-1])
+    prior_low = min(lows[-(span + 1):-1])
     atr = sum(highs[i] - lows[i] for i in range(-14, 0)) / 14.0
     info = MT5.symbol_info(policy.symbol)
-    if not info or atr / float(info.point) < float(policy.raw.get("strategy", {}).get("min_atr_points", 25)):
+    if not info or atr / float(info.point) < float(policy.raw.get("strategy", {}).get("min_atr_points", 12)):
         return None
     if last > prior_high:
         return "BUY"

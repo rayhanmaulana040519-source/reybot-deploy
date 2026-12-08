@@ -47,6 +47,11 @@
     "reference_equity_usc": 543.0,
     "timeframes": ["1m", "5m"],
     "style": "MICRO_MOMENTUM_SCALP",
+    "entry": "BREAKOUT_OR_PULLBACK_RESUME",
+    "breakout_bars": 10,
+    "min_atr_points": 12,
+    "max_trades_per_day": 20,
+    "cooldown_after_loss_seconds": 240,
     "fixed_lots": 0.01,
     "max_open_positions": 1,
     "guards": {
@@ -61,7 +66,7 @@
     "policy_document": "config/risk_policy_cent_xau.json",
     "evidence": {
       "at": "2026-12-08",
-      "note": "NO DEMO OR LIVE TRACK RECORD. The stop was tightened to 75-100 points and the target raised to 300 points: 1 point on 0.01 lot of XAUUSDc is 1 USC, so a stop is 75-100 USC (14-18% of 543 USC) and a target is 300 USC (55%), and the 180 USC daily cap stops two losses. The 40-point breakeven sits half a stop away, and the spread alone is 36 points, so a stop below 75 points would be inside the spread."
+      "note": "THE AGGRESSIVE PROFILE, AND IT RAISES THE NUMBER OF TRADES, NOT THE RISK. The range the entry breaks is 10 one-minute bars instead of 20 and the ATR floor is 12 points instead of 25, so a breakout is found far more often; the day allows 20 trades instead of 12 and the cooldown after a loss is 240 s instead of 600. What did not move: one position, 0.01 lot, a 75-100 point stop (75-100 USC), a 300 point target (300 USC) and the 180 USC daily cap. NO DEMO OR LIVE TRACK RECORD EXISTS, so a higher trade count is more exposure to an unproven edge, and the 40-point breakeven is inside one 36-point spread."
     }
   },
   "structural_sniper": {    "strategy_id": "REYBOT-1H-SNIPER",
