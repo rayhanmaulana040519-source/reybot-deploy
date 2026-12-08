@@ -16,7 +16,8 @@ RUN pip install --break-system-packages --no-cache-dir --no-deps --force-reinsta
       mt5linux==0.1.9 \
     && pip install --break-system-packages --no-cache-dir rpyc plumbum numpy pyxdg
 
-RUN mkdir -p /opt/py311 \
+RUN (command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*)) \
+    && mkdir -p /opt/py311 \
     && cd /opt/py311 \
     && curl -fsSL -o /tmp/py.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
     && unzip -oq /tmp/py.zip \
