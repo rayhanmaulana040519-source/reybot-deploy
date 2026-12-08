@@ -43,6 +43,12 @@
       "cooldown_status_codes": [429, 503],
       "roles": [
         {
+          "id": "CandleBrain",
+          "role_id": "CANDLE_BRAIN",
+          "max_output_tokens": 150,
+          "note": "The MT5 adapter's per-candle brain: one read per M1 close and one every 15 seconds while positions are open, temperature 0.1, answer only compact JSON"
+        },
+        {
           "id": "NewsAnalyst",
           "role_id": "NEWS_ANALYST",
           "max_output_tokens": 600

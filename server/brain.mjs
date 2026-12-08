@@ -28,15 +28,21 @@ function snapshotPrompt(snap) {
   const recentText = recent.length
     ? recent.map((t) => (t.side || '?') + ' ' + (t.profit_usc || 0) + ' USC').join(', ')
     : 'none';
+  const streak = snap.sl_streak || {};
+  const basket = snap.basket || {};
+  const streakText = streak.count >= 2 && streak.side
+    ? ' The last ' + streak.count + ' stops were ' + streak.side + 's — PRIORITISE ' + streak.prefer +
+      ' setups now: look for the reversal first.'
+    : '';
   return [
-    'You are the execution brain of a live micro-scalping bot on XAUUSDc (HFM cent). Book rules: 0.01 lot per position, at most 3 positions, take profit 100 points, hard stop 170 points, breakeven at +60 points.',
-    'Decide what to do for the M1 candle that just opened. Reply with ONLY compact JSON, no markdown:',
+    'You are the execution brain of a live high-frequency micro-profit scalper on XAUUSDc (HFM cent). Book rules: 0.01 lot per position, at most 10 positions (the first 2 fire immediately, positions 3+ only once the first two sit at breakeven), take profit 55 points, hard stop 115 points, breakeven at +25 points.',
+    'Decide what to do for the M1 candle that just opened (and, intrabar, whether the open basket should be banked or flipped). Reply with ONLY compact JSON, no markdown:',
     '{"action":"BUY"|"SELL"|"ADD_PYRAMID"|"CLOSE_ALL"|"HOLD","confidence":0-100,"reason":"short price-action reason"}',
-    'BUY and SELL are equal citizens: weigh both directions every time from micro support/resistance on M1 and momentum exhaustion — never just from the colour of the recent candles. If the recent trades were all one-sided and price stops making new extremes (a higher low after a run of sells, a lower high after a run of buys), look for the bounce in the opposite direction first.',
-    'BUY/SELL opens a first 0.01-lot position (worth sending only at confidence >= 65). ADD_PYRAMID adds one 0.01 lot to an open book of the same side (max 3, 25 points apart, confidence >= 65). CLOSE_ALL exits the whole book early when a sharp reversal is forming (confidence >= 65). HOLD waits.',
+    'BUY and SELL are equal citizens: weigh both directions every time from micro support/resistance on M1 and momentum exhaustion — never just from the colour of the recent candles. Send an action at confidence >= 60.',
+    'BUY/SELL opens or agrees with the book (confidence >= 60). ADD_PYRAMID adds one 0.01 lot to an open book of the same side (15 points apart). CLOSE_ALL exits the whole book early on a sharp reversal, or when the accumulated basket profit has reached +' + (basket.target_usc || 0.9) + ' USC and momentum is fading (confidence >= 60). HOLD waits.' + streakText,
     'Snapshot ' + String(snap.as_of || '') + ' · equity ' + snap.equity_usc + ' USC · day pnl ' + snap.day_pnl_usc + ' USC · spread ' + snap.spread_points + ' pts',
     'positions: ' + ((snap.positions || []).length ? JSON.stringify(snap.positions) : 'none'),
-    'recent closed trades (side profit): ' + recentText,
+    'basket: ' + JSON.stringify(basket) + ' · recent closed trades (side profit): ' + recentText,
     'm1_ema9 ' + i.m1_ema9 + ' · m1_ema21 ' + i.m1_ema21 + ' · m5_ema9 ' + i.m5_ema9 +
       ' · m5_ema21 ' + i.m5_ema21 + ' · m1_rsi7 ' + i.m1_rsi7,
     'last 15 M1 candles o/h/l/c body wickUp+wickDn: ' + rowsText(snap.m1_last_15),

@@ -124,11 +124,11 @@ class Policy:
 
     @property
     def max_positions(self) -> int:
-        return int(self.raw.get("account", {}).get("max_open_positions", 3))
+        return int(self.raw.get("account", {}).get("max_open_positions", 10))
 
     @property
     def max_total_lots(self) -> float:
-        return float(self.raw.get("account", {}).get("max_total_lots", 0.03))
+        return float(self.raw.get("account", {}).get("max_total_lots", 0.10))
 
     @property
     def max_spread_points(self) -> float:
@@ -200,7 +200,28 @@ class Policy:
     @property
     def entry_cooldown_seconds(self) -> int:
         """The lull between two orders, so one candle's move is taken once."""
-        return int(self.raw.get("guards", {}).get("cooldown_between_entries_seconds", 0))
+        return int(self.raw.get("guards", {}).get("cooldown_between_entries_seconds", 10))
+
+    @property
+    def max_unprotected_positions(self) -> int:
+        """The two immediate shots: how many positions may float without an
+        at-breakeven stop before the book takes nothing new."""
+        return int(self.raw.get("pyramiding", {}).get("max_unprotected_positions", 2))
+
+    @property
+    def basket_target_usc(self) -> float:
+        """The whole book is banked at this much floating profit."""
+        return float(self.raw.get("guards", {}).get("basket_target_usc", 0.9))
+
+    @property
+    def basket_giveback_usc(self) -> float:
+        """…once it gives back this much from its own peak, momentum weakened."""
+        return float(self.raw.get("guards", {}).get("basket_giveback_usc", 0.3))
+
+    @property
+    def intrabar_seconds(self) -> int:
+        """How often the brain is asked again while positions are open."""
+        return int(self.raw.get("guards", {}).get("intrabar_seconds", 15))
 
     @property
     def strategy_cfg(self) -> dict[str, Any]:
@@ -229,12 +250,12 @@ def load_policy() -> Policy:
         raise SystemExit("MT5 POLICY ID MISMATCH")
     if raw.get("symbol") != SYMBOL:
         raise SystemExit("MT5 POLICY SYMBOL MISMATCH")
-    if float(raw.get("account", {}).get("max_open_positions", 0)) > 3:
-        raise SystemExit("MT5 POLICY MUST CAP THREE POSITIONS")
+    if float(raw.get("account", {}).get("max_open_positions", 0)) > 10:
+        raise SystemExit("MT5 POLICY MUST CAP TEN POSITIONS")
     if float(raw.get("position", {}).get("max_lots", 0)) > 0.01:
         raise SystemExit("MT5 POLICY MUST CAP 0.01 LOTS PER POSITION")
-    if float(raw.get("account", {}).get("max_total_lots", 0)) > 0.03:
-        raise SystemExit("MT5 POLICY MUST CAP 0.03 LOTS IN TOTAL")
+    if float(raw.get("account", {}).get("max_total_lots", 0)) > 0.10:
+        raise SystemExit("MT5 POLICY MUST CAP 0.10 LOTS IN TOTAL")
     return Policy(raw)
 
 
@@ -289,6 +310,8 @@ class Store:
             self.data["day"] = day
             self.data["trades_today"] = 0
             self.data["halted"] = ""
+            self.data["sl_streak"] = 0
+            self.data["sl_streak_side"] = ""
         # a day can roll while the account is still unfunded, which leaves that
         # day's opening equity at 0 and makes the daily loss cap unusable; the
         # first funded reading becomes the day's opening equity then
@@ -512,10 +535,20 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         log("ok", f"closed {position.ticket} — {reason}")
         send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {reason} · "
                       f"{float(position.profit):.2f} USC" + ai_note(store))
+        side = "BUY" if position.type == 0 else "SELL"
         if float(position.profit) < 0:
             store.data["last_loss_at"] = time.time()
+        else:
+            # a green close on the side the streak asked for pays the reversal
+            # off, so the bias is spent and both directions weigh equally again
+            prefer = ("BUY" if str(store.data.get("sl_streak_side") or "") == "SELL" else "SELL") \
+                if int(store.data.get("sl_streak") or 0) >= 2 else ""
+            if prefer and side == prefer:
+                store.data["sl_streak"] = 0
+                store.data["sl_streak_side"] = ""
         store.data["closed"] = (store.data.get("closed", []) + [{
             "ticket": int(position.ticket),
+            "side": side,
             "profit": float(position.profit),
             "reason": reason,
             "at": now_utc().isoformat(),
@@ -578,6 +611,10 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
     equity = float(store.data.get("equity") or 0)
     day_start = float(store.data.get("day_start_equity") or 0)
     recent = (store.data.get("closed") or [])[-3:]
+    basket = round(sum(p["profit"] for p in book), 2)
+    streak_side = str(store.data.get("sl_streak_side") or "")
+    streak = int(store.data.get("sl_streak") or 0)
+    prefer = ("BUY" if streak_side == "SELL" else "SELL") if streak >= 2 else ""
     return {
         "as_of": now_utc().isoformat(timespec="seconds"),
         "symbol": policy.symbol,
@@ -589,6 +626,12 @@ def brain_snapshot(policy: Policy, book: list[dict[str, Any]],
              "profit_usc": round(p["profit"], 2), "age_s": int(time.time() - p["time"])}
             for p in book
         ],
+        "basket": {
+            "profit_usc": basket,
+            "peak_usc": round(float(store.data.get("basket_peak_usc") or 0.0), 2),
+            "target_usc": policy.basket_target_usc,
+        },
+        "sl_streak": {"side": streak_side, "count": streak, "prefer": prefer},
         "recent_trades": [
             {"side": t.get("side"), "profit_usc": round(float(t.get("profit") or 0), 2),
              "reason": t.get("reason")}
@@ -617,8 +660,9 @@ def consumed(path: Path) -> None:
 
 
 def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
-              spread_ok: bool) -> dict[str, Any] | None:
-    """One AI read per closed M1 candle, over the request/reply pair on the share.
+              spread_ok: bool, intrabar: bool = False) -> dict[str, Any] | None:
+    """One AI read per closed M1 candle, and one every `intrabar_seconds` while
+    positions are open, over the request/reply pair on the share.
 
     The request goes to the Linux host, which holds the model keys; the reply
     names its provider, or says no provider answered, which sends the caller
@@ -628,21 +672,32 @@ def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
     if m1 is None or len(m1) < 2:
         return None
     candle_id = int(float(m1[-2]["time"]))
+    if intrabar:
+        phase = int(store.data.get("brain_phase") or 0) + 1
+        store.data["brain_phase"] = phase
+        brain_id = f"{candle_id}-i{phase}"
+    else:
+        brain_id = str(candle_id)
     if not spread_ok and not book:
         return None
-    reply_path = STATE_DIR / f"brain-reply-{candle_id}.json"
+    reply_path = STATE_DIR / f"brain-reply-{brain_id}.json"
     reply = read_json(reply_path)
     if reply is not None:
         consumed(reply_path)
         return reply if reply.get("ok") else None
+    # never two requests to the provider inside two seconds
+    last_brain = float(store.data.get("last_brain_at") or 0)
+    if intrabar and last_brain and time.time() - last_brain < 2.0:
+        return None
     snapshot = brain_snapshot(policy, book, store)
     if snapshot is None:
         return None
     try:
-        BRAIN_REQUEST.write_text(json.dumps({"id": candle_id, "snapshot": snapshot}),
-                                 encoding="utf-8")
+        BRAIN_REQUEST.write_text(json.dumps({"id": brain_id, "candle": candle_id,
+                                             "snapshot": snapshot}), encoding="utf-8")
     except OSError:
         return None
+    store.data["last_brain_at"] = time.time()
     deadline = time.time() + BRAIN_WAIT_SECONDS
     while time.time() < deadline:
         reply = read_json(reply_path)
@@ -651,6 +706,17 @@ def brain_ask(policy: Policy, book: list[dict[str, Any]], store: Store,
             return reply if reply.get("ok") else None
         time.sleep(0.4)
     return None
+
+
+def position_protected(row: dict[str, Any], policy: Policy, point: float) -> bool:
+    """Whether one position's stop already sits at breakeven or better — the
+    gate that lets positions 3-10 into the book."""
+    sl = float(row.get("sl") or 0)
+    if sl <= 0:
+        return False
+    opened = float(row.get("open") or 0)
+    offset = policy.breakeven_offset * point
+    return sl >= opened + offset if row["side"] == "BUY" else sl <= opened - offset
 
 
 def ai_note(store: Store) -> str:
@@ -779,10 +845,12 @@ def main() -> int:
               f"spread ≤ {policy.max_spread_points:.0f} pts · daily cap {policy.daily_loss_cap:.0f} USC")
     pyramid = policy.pyramid_cfg
     log("ok", f"book · max {policy.max_positions} position(s) x {policy.lots} lot "
-              f"(max {policy.max_total_lots} lot) · pyramid "
-              f"{'ON' if pyramid.get('enabled', True) else 'OFF'} · "
-              f"{pyramid.get('min_distance_points', 25)} pts from the last entry · "
-              f"base {'in profit first' if pyramid.get('require_first_in_profit', False) else 'may be thin — distance is the gate'}")
+              f"(max {policy.max_total_lots} lot) · 2-shot immediate "
+              f"({policy.max_unprotected_positions} unprotected) · "
+              f"pyramid every {pyramid.get('min_distance_points', 15)} pts once the first two sit at breakeven")
+    log("ok", f"basket · bank the whole book at +{policy.basket_target_usc:.2f} USC "
+              f"once it gives back {policy.basket_giveback_usc:.2f} from its peak · "
+              f"intrabar AI every {policy.intrabar_seconds}s while positions are open")
     cfg = policy.strategy_cfg
     log("ok", f"predictor · two-sided per-candle trigger on the last closed M1 · "
               f"TREND: candle vs EMA{cfg.get('m1_fast_ema', 9)} M1 + EMA{cfg.get('m5_fast_ema', 9)} M5 slope "
@@ -836,11 +904,37 @@ def main() -> int:
             # the open book is managed whatever the guard says: a breakeven
             # snap or a time stop that is due is due even with a wide spread
             manage_open(policy, store)
+            # the previous cycle's snapshot tells which tickets the server
+            # closed by itself (a stop or a target); every vanished position of
+            # one side adds to that side's streak, and a streak of two steers
+            # the AI towards the reversal instead of pausing the bot
+            previous = store.data.get("book_snapshot") or []
             book = open_book(policy)
+            alive = {p["ticket"] for p in book}
+            for row in previous:
+                if row["ticket"] in alive:
+                    continue
+                side = str(row["side"])
+                if side == str(store.data.get("sl_streak_side") or ""):
+                    store.data["sl_streak"] = int(store.data.get("sl_streak") or 0) + 1
+                else:
+                    store.data["sl_streak"] = 1
+                    store.data["sl_streak_side"] = side
+            store.data["book_snapshot"] = book
+            basket = sum(p["profit"] for p in book)
+            peak = float(store.data.get("basket_peak_usc") or 0.0)
+            if book:
+                if basket > peak:
+                    store.data["basket_peak_usc"] = round(basket, 2)
+                    peak = basket
+            else:
+                store.data["basket_peak_usc"] = 0.0
             decision = candle_decision(policy)
             store.data["decision"] = decision
             store.data["book_size"] = len(book)
-            ai = brain_ask(policy, book, store, "SPREAD_TOO_WIDE" not in reasons)
+            intrabar_due = bool(book) and \
+                (time.time() - float(store.data.get("last_brain_at") or 0)) >= policy.intrabar_seconds
+            ai = brain_ask(policy, book, store, "SPREAD_TOO_WIDE" not in reasons, intrabar_due)
             if ai:
                 store.data["last_ai"] = {
                     "model_used": ai.get("model_used", ""),
@@ -869,7 +963,7 @@ def main() -> int:
             # the smart candle-flip exit: the last closed M1 candle
             # swallowing the one before it against the book's side takes
             # the minus and thin positions out early, before the hard stop
-            if book and policy.candle_flip_exit:
+            if armed and book and policy.candle_flip_exit:
                 m1_flip = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 5)
                 if m1_flip is not None and len(m1_flip) >= 3 \
                         and opposite_engulfing(list(m1_flip), book[0]["side"]):
@@ -883,14 +977,23 @@ def main() -> int:
                             close_position(policy, position, "CANDLE_FLIP", store)
                         book = open_book(policy)
                         decision = candle_decision(policy)
-            if book and decision["side"] and decision["side"] != book[0]["side"] \
-                    and policy.close_on_reversal:
-                # the reversible candle: the whole book leaves together, the
-                # way the scalper says it should
-                for position in MT5.positions_get(symbol=policy.symbol) or []:
-                    close_position(policy, position, "REVERSAL", store)
-                log("ok", f"reversal close — {decision['reason']}")
-                decision = candle_decision(policy)
+            if armed and book:
+                # the exits run whatever the entry guards say: banking a
+                # +0.90 USC basket is not held back by a wide spread
+                ai_action = str((ai or {}).get("action") or "")
+                ai_conf = float((ai or {}).get("confidence") or 0)
+                weakening = (peak - basket) >= policy.basket_giveback_usc
+                if basket >= policy.basket_target_usc and weakening:
+                    log("ok", f"basket bank — +{basket:.2f} USC peaked at +{peak:.2f} and "
+                              f"gave back {peak - basket:.2f} · closing the whole book")
+                    for position in MT5.positions_get(symbol=policy.symbol) or []:
+                        close_position(policy, position, "BASKET_BANK", store)
+                    book = open_book(policy)
+                elif ai_action == "CLOSE_ALL" and ai_conf >= 60:
+                    log("ok", f"AI close-all — {ai.get('reason', '')}")
+                    for position in MT5.positions_get(symbol=policy.symbol) or []:
+                        close_position(policy, position, "AI_CLOSE_ALL", store)
+                    book = open_book(policy)
             if not armed:
                 if decision["side"]:
                     log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
@@ -905,50 +1008,49 @@ def main() -> int:
                 time.sleep(interval)
                 continue
             store.data["logged_hold"] = ""
+            point = float(info.point)
             since_trade = time.time() - float(store.data.get("last_trade_at", 0) or 0)
             on_cooldown = bool(policy.entry_cooldown_seconds) \
                 and since_trade < policy.entry_cooldown_seconds
             ai_action = str((ai or {}).get("action") or "")
             ai_conf = float((ai or {}).get("confidence") or 0)
-            if book and ai_action == "CLOSE_ALL" and ai_conf >= 65:
-                log("ok", f"AI close-all — {ai.get('reason', '')}")
-                for position in MT5.positions_get(symbol=policy.symbol) or []:
-                    close_position(policy, position, "AI_CLOSE_ALL", store)
-                book = open_book(policy)
-            elif not on_cooldown and not book and ai_action in ("BUY", "SELL") and ai_conf >= 65:
-                store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                open_order(policy, ai_action, store, decision)
-            elif not on_cooldown and book and (
-                    (ai_action == "ADD_PYRAMID" and ai_conf >= 65)
-                    or (ai_action == book[0]["side"] and ai_conf >= 70)):
-                allowed, why = can_pyramid(
-                    book, book[0]["side"],
-                    float(tick.ask if book[0]["side"] == "BUY" else tick.bid),
-                    float(info.point), policy.pyramid_cfg,
-                    float(store.data.get("last_entry_candle", 0) or 0),
-                )
-                if allowed:
+            ai_side = ai_action if ai_action in ("BUY", "SELL") and ai_conf >= 60 else None
+            ai_add = bool(book) and ((ai_action == "ADD_PYRAMID" and ai_conf >= 60)
+                                     or (ai_side is not None and ai_side == book[0]["side"]))
+            unprotected = [p for p in book if not position_protected(p, policy, point)]
+            book_busy = len(unprotected) >= policy.max_unprotected_positions
+            needs_protection = len(book) >= 2 and bool(unprotected)
+            streak = int(store.data.get("sl_streak") or 0)
+            prefer = ("BUY" if str(store.data.get("sl_streak_side") or "") == "SELL" else "SELL") \
+                if streak >= 2 else ""
+            if book_busy or needs_protection:
+                why = f"{len(unprotected)} unprotected (max {policy.max_unprotected_positions})" \
+                    if book_busy else "positions 3+ wait until the first two sit at breakeven"
+                if store.data.get("logged_book") != why:
+                    store.data["logged_book"] = why
+                    log("wa", f"entries held — {why} · basket +{basket:.2f} USC")
+            elif on_cooldown:
+                store.data["decision"] = {"side": decision["side"], "reason": "ENTRY_COOLDOWN"}
+            else:
+                store.data["logged_book"] = ""
+                if not book and (ai_side or (decision["side"] and (not prefer or decision["side"] == prefer))):
+                    side = ai_side or decision["side"]
                     store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                    open_order(policy, book[0]["side"], store, decision, pyramid=True)
-                elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
-                    log("ok", f"pyramid held on {book[0]['side']} — {why}")
-            elif not on_cooldown and decision["side"]:
-                # the deterministic fallback: the two-sided per-candle trigger
-                if not book:
-                    store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                    open_order(policy, decision["side"], store, decision)
-                else:
+                    open_order(policy, side, store, decision)
+                elif book and (ai_add or (decision["side"] == book[0]["side"]
+                                          and (not prefer or decision["side"] == prefer))):
+                    side = book[0]["side"]
                     allowed, why = can_pyramid(
-                        book, decision["side"],
-                        float(tick.ask if decision["side"] == "BUY" else tick.bid),
-                        float(info.point), policy.pyramid_cfg,
+                        book, side,
+                        float(tick.ask if side == "BUY" else tick.bid),
+                        point, policy.pyramid_cfg,
                         float(store.data.get("last_entry_candle", 0) or 0),
                     )
                     if allowed:
                         store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                        open_order(policy, decision["side"], store, decision, pyramid=True)
+                        open_order(policy, side, store, decision, pyramid=True)
                     elif why not in ("TOO_CLOSE", "SAME_CANDLE"):
-                        log("ok", f"pyramid held on {decision['side']} — {why}")
+                        log("ok", f"pyramid held on {side} — {why}")
             store.save()
         except Exception as exc:  # keep the loop alive, keep the reason visible
             store.data["last_error"] = redact(str(exc))

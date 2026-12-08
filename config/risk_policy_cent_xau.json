@@ -4,12 +4,12 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "Cent account, every figure in USC unless it says points or lots. THE MONEY ARITHMETIC IS MEASURED, NOT ASSUMED: XAUUSDc on this server answers trade_contract_size 1.0, so 0.01 lot is 0.01 oz, one point (0.01 of price) is 0.01 USC, a 170-point stop is 1.7 USC and a 100-point target is 1.0 USC. A live order leaves only when MT5_LIVE_ARMED is true AND this document validates; the spread, candle-quality, trend, stop, breakeven, pyramid and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
+  "note": "Cent account, every figure in USC unless it says points or lots. THE MONEY ARITHMETIC IS MEASURED, NOT ASSUMED: XAUUSDc on this server answers trade_contract_size 1.0, so 0.01 lot is 0.01 oz, one point (0.01 of price) is 0.01 USC, a 115-point stop is 1.15 USC and a 55-point target is 0.55 USC. A live order leaves only when MT5_LIVE_ARMED is true AND this document validates; the spread, candle-quality, trend, stop, breakeven, pyramid and daily-loss guards are enforced in code and cannot be relaxed by an agent, a model or an external message.",
   "account": {
-    "reference_equity_usc": "543.0",
-    "approx_idr_reference": "88300",
-    "max_open_positions": 3,
-    "max_total_lots": "0.03",
+    "reference_equity_usc": "538.0",
+    "approx_idr_reference": "87470",
+    "max_open_positions": 10,
+    "max_total_lots": "0.10",
     "allow_layering": true
   },
   "position": {
@@ -20,19 +20,19 @@
   },
   "strategy": {
     "timeframes": ["1m", "5m"],
-    "style": "AGGRESSIVE_PER_CANDLE_MULTI_SCALPING",
+    "style": "AGGRESSIVE_HIGH_FREQUENCY_MICRO_PROFIT",
     "entry": "TWO_SIDED_M1_TREND_OR_BOUNCE",
     "hold_limit_seconds": 900,
     "min_atr_points": 12,
     "m1_fast_ema": 9,
     "m5_fast_ema": 9,
     "m5_min_slope_points": 0,
-    "min_body_ratio": 0.35,
+    "min_body_ratio": 0.30,
     "rsi_period": 7,
     "rsi_overbought": 85,
     "rsi_oversold": 15,
-    "rsi_bounce_buy_max": 30,
-    "rsi_bounce_sell_min": 70,
+    "rsi_bounce_buy_max": 32,
+    "rsi_bounce_sell_min": 68,
     "min_rejection_wick": 0.5,
     "candle_flip_exit": true,
     "candle_flip_max_profit_usc": 0,
@@ -41,22 +41,26 @@
   },
   "pyramiding": {
     "enabled": true,
-    "max_positions": 3,
-    "min_distance_points": 25,
+    "max_positions": 10,
+    "min_distance_points": 15,
+    "max_unprotected_positions": 2,
     "require_first_in_profit": false
   },
   "guards": {
-    "max_spread_points": 55,
-    "hard_stop_points": { "min": 170, "max": 170 },
-    "take_profit_points": { "min": 100, "max": 100 },
-    "breakeven_at_points": 60,
-    "breakeven_offset_points": 10,
-    "trailing_start_points": 70,
-    "trailing_distance_points": 40,
+    "max_spread_points": 48,
+    "hard_stop_points": { "min": 115, "max": 115 },
+    "take_profit_points": { "min": 55, "max": 55 },
+    "breakeven_at_points": 25,
+    "breakeven_offset_points": 5,
+    "trailing_start_points": 35,
+    "trailing_distance_points": 25,
+    "basket_target_usc": "0.90",
+    "basket_giveback_usc": "0.30",
+    "intrabar_seconds": 15,
     "daily_loss_cap_usc": "160.0",
-    "max_trades_per_day": 200,
-    "cooldown_after_loss_seconds": 10,
+    "max_trades_per_day": 80,
     "cooldown_between_entries_seconds": 10,
+    "cooldown_after_loss_seconds": 20,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
@@ -65,6 +69,6 @@
   },
   "promotion": {
     "status": "OPERATOR_ARMED — NO TRACK RECORD",
-    "evidence": "The operator's per-candle mode, 2026-12-08: the trigger fires on the direction of the last CLOSED M1 candle — one fast trend filter (that close against the EMA9 of M5, no slow EMA, no alignment), a 0.35 body floor, RSI(7) leaning the side without saturation (85/15), and a 12-point ATR floor. Up to three 0.01-lot positions 25 points apart, one order per candle change with a 10-second lull between orders and a 10-second loss cooldown. The quick guards: take profit 100 points (1.00 USC at contract 1.0), hard stop 170 points (1.70 USC), breakeven at +60 points to entry+10, trailing 40 points once 70 are made, a candle-flip exit that closes the minus or thin book on an opposite engulfing M1 candle, and a 55-point spread guard. A 100-point target against a 45-55 point spread is a thin edge, which is stated here rather than hidden; six stop-outs (4.54 USC) are the only live record and no profitability is claimed."
+    "evidence": "The operator's high-frequency micro-profit mode, 2026-12-08: two 0.01-lot shots fire immediately on a momentum signal, 15 points apart, then positions 3-10 pyramid every 15 points once the first two sit at breakeven (SL snapped to entry+5 at +25 points floating). Take profit 55 points (0.55 USC at contract 1.0), hard stop 115 points (1.15 USC), a 48-point spread guard so the normal 34-40 point spread rarely blocks an entry, 80 trades a day, a 10-second lull between orders and a 20-second cooldown after a loss. The basket quick-bank closes the whole book at +0.90 USC of floating profit once it gives back 0.30 USC from its peak. The AI brain reads every M1 close and, while positions are open, every 15 seconds, at confidence >= 60, equally for BUY and SELL; after two stops on one side it is told to prefer the reversal. A 55-point target against a 40-48 point spread is a thin edge and no profitability is claimed."
   }
 }
