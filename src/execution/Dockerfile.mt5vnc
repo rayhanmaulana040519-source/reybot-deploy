@@ -17,14 +17,17 @@ RUN pip install --break-system-packages --no-cache-dir --no-deps --force-reinsta
     && pip install --break-system-packages --no-cache-dir rpyc plumbum numpy pyxdg
 
 RUN mkdir -p /opt/py311 \
-    && wget -q -O /tmp/py.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
-    && cd /opt/py311 && unzip -oq /tmp/py.zip && rm -f /tmp/py.zip \
+    && cd /opt/py311 \
+    && curl -fsSL -o /tmp/py.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
+    && unzip -oq /tmp/py.zip \
+    && rm -f /tmp/py.zip \
     && sed -i 's/^#import site/import site/' /opt/py311/python311._pth \
-    && wget -q -O /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
-    && wine /opt/py311/python.exe /tmp/get-pip.py --no-warn-script-location \
-    && wine /opt/py311/python.exe -m pip install --no-cache-dir --disable-pip-version-check \
-       numpy==1.26.4 MetaTrader5==5.0.45 mt5linux==0.1.9 \
-    && rm -f /tmp/get-pip.py || true
+    && ls -1 /opt/py311 | head -5 \
+    && curl -fsSL -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
+    && WINEPREFIX=/config/.wine wine /opt/py311/python.exe /tmp/get-pip.py --no-warn-script-location \
+    && WINEPREFIX=/config/.wine wine /opt/py311/python.exe -m pip install --no-cache-dir \
+       --disable-pip-version-check numpy==1.26.4 MetaTrader5==5.0.45 mt5linux==0.1.9 \
+    && rm -f /tmp/get-pip.py
 
 COPY src/execution/mt5_bridge.sh /opt/mt5_bridge.sh
 COPY src/execution/mt5_bridge_inner.sh /opt/mt5_bridge_inner.sh
