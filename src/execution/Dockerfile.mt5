@@ -1,39 +1,37 @@
-# REYBOT — MetaTrader 5 bridge for the HFM cent account.
+# REYBOT — MetaTrader 5 bridge for the HFM cent account (XAUUSDc).
 #
-# Why this is not a plain pip install: the official MetaTrader5 package is
-# published for Windows only, so `pip install MetaTrader5` on a Linux image
-# fails with "No matching distribution found" — that was the build error. The
-# package is a Windows DLL that speaks IPC to terminal64.exe, so the interpreter
-# and the terminal must share one Wine prefix. This image builds exactly that.
+# The official MetaTrader5 package is a Windows DLL that speaks IPC to
+# terminal64.exe, so both live in one Wine prefix. Debian's Wine 8 cannot drive
+# the terminal, so this image installs WineHQ stable and pins numpy to 1.x
+# (numpy 2.x calls ucrtbase.dll.crealf, which Wine does not implement).
 #
 # The login, password and server arrive as environment variables from the VPS
 # .env; nothing is baked into the image and nothing is printed.
 FROM debian:bookworm-slim
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV WINEARCH=win64
-ENV WINEPREFIX=/wine
-ENV WINEDEBUG=-all
-ENV WINEDLLOVERRIDES=mscoree,mshtml=
-ENV DISPLAY=:99
-ENV MT5_POLICY_PATH=/app/config/risk_policy_cent_xau.json
-ENV REYBOT_STATE_DIR=/app/state
+ENV DEBIAN_FRONTEND=noninteractive \
+    WINEARCH=win64 \
+    WINEPREFIX=/wine \
+    WINEDEBUG=-all \
+    DISPLAY=:99 \
+    MT5_POLICY_PATH=/app/config/risk_policy_cent_xau.json \
+    REYBOT_STATE_DIR=/app/state
 
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       ca-certificates wget unzip xvfb xauth cabextract procps \
-       wine wine64 wine32:i386 libwine:i386 \
-       libfreetype6 libgl1 libglib2.0-0 libgnutls30 \
+       ca-certificates wget gnupg unzip xvfb xauth cabextract procps \
+    && mkdir -pm755 /etc/apt/keyrings \
+    && wget -q -O /etc/apt/keyrings/winehq.key https://dl.winehq.org/wine-builds/winehq.key \
+    && wget -q -NP /etc/apt/sources.list.d/ https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources \
+    && apt-get update \
+    && apt-get install -y winehq-stable \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# one 64-bit prefix, created once so the later layers reuse it
-RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 2; wineboot --init; wineserver -w
+RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 3; wineboot --init; wineserver -w
 
-# Windows Python 3.11 from the embeddable archive: it needs no installer, which
-# is what the /quiet installer failed on under Wine (exit 183).
 RUN wget -q -O /tmp/python.zip https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip \
     && mkdir -p /wine/drive_c/Python311 \
     && cd /wine/drive_c/Python311 && unzip -oq /tmp/python.zip \
@@ -41,7 +39,6 @@ RUN wget -q -O /tmp/python.zip https://www.python.org/ftp/python/3.11.9/python-3
     && sed -i 's/^#import site/import site/' /wine/drive_c/Python311/python311._pth \
     && wine C:/Python311/python.exe -V
 
-# pip into that interpreter, then the official package (a Windows wheel)
 RUN wget -q -O /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
     && wine C:/Python311/python.exe /tmp/get-pip.py --no-warn-script-location \
     && rm -f /tmp/get-pip.py \
@@ -49,10 +46,7 @@ RUN wget -q -O /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py \
        --disable-pip-version-check numpy==1.26.4 MetaTrader5==5.0.45 \
     && wineserver -w
 
-# the MT5 terminal itself. The silent installer returns a non-zero code under
-# Wine even when it succeeds (the folder is there), so its exit is not trusted:
-# the build asserts the program folder instead, waiting for it to appear.
-RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 2; \
+RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 3; \
     wget -q -O /tmp/mt5setup.exe https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe; \
     timeout 300 wine /tmp/mt5setup.exe /auto || true; \
     for i in $(seq 1 60); do \
@@ -62,10 +56,7 @@ RUN Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 & sleep 2; \
     wineserver -k || true; \
     rm -f /tmp/mt5setup.exe; \
     test -f "/wine/drive_c/Program Files/MetaTrader 5/terminal64.exe"
-# The X client libraries and a VNC server go in AFTER the installer: with them
-# present the silent installer opens a window and hangs, which is why the two
-# steps are separate layers. At runtime the terminal gets a real X session, a
-# VNC view on it, and a browser view through noVNC.
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
        libx11-6 libxext6 libxrender1 libxi6 libxtst6 libxcursor1 \
        libxrandr2 libxfixes3 libxinerama1 libxkbcommon0 libxcomposite1 \
@@ -77,6 +68,5 @@ COPY src/ /app/src/
 
 RUN mkdir -p /app/state && chmod +x /app/src/execution/entrypoint.sh
 
-# fail-closed: it connects, reports, and sends an order only when
-# MT5_LIVE_ARMED is exactly "true" and every policy guard passes
+# fail-closed: an order leaves only when MT5_LIVE_ARMED is exactly "true"
 ENTRYPOINT ["/app/src/execution/entrypoint.sh"]
