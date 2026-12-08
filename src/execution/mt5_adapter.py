@@ -1074,7 +1074,9 @@ def grid_indicators(policy: Policy) -> dict[str, float] | None:
 
 def open_grid_order(policy: Policy, store: Store, side: str, lots: float,
                     tick: Any, layer: int, first: bool) -> None:
-    """One naked grid layer: no stop, no target — the basket closes it."""
+    """One grid layer with its own safety stop: no take profit — the basket
+    TP, the trailing lock and the drawdown guard decide the exit — but a
+    per-layer stop loss stands between the cycle and the account."""
     info = MT5.symbol_info(policy.symbol)
     if info is None:
         return
@@ -1084,12 +1086,15 @@ def open_grid_order(policy: Policy, store: Store, side: str, lots: float,
         return
     is_buy = side == "BUY"
     price = float(tick.ask if is_buy else tick.bid)
+    sl_pts = float(policy.grid_cfg.get("layer_sl_points", 800))
+    sl = price - sl_pts * float(info.point) if is_buy else price + sl_pts * float(info.point)
     req = {
         "action": MT5.TRADE_ACTION_DEAL,
         "symbol": policy.symbol,
         "volume": lots,
         "type": MT5.ORDER_TYPE_BUY if is_buy else MT5.ORDER_TYPE_SELL,
         "price": price,
+        "sl": round(sl, int(info.digits)),
         "deviation": int(policy.raw.get("position", {}).get("deviation_points", 20)),
         "magic": policy.magic,
         "comment": f"grid {layer}"[:31],
@@ -1119,10 +1124,10 @@ def open_grid_order(policy: Policy, store: Store, side: str, lots: float,
         store.data["grid_cycle"] = cycle
     store.save()
     log("ok", f"{'CYCLE ' if first else 'LAYER '}{layer} {side} {lots} {policy.symbol} "
-              f"at {price} · no SL/TP · basket closes it")
+              f"at {price} · SL {sl_pts:.0f} pts ({sl_pts / 100.0:.2f} USC) · no TP · basket closes it")
     send_telegram(f"<b>REYBOT · GRID {'CYCLE' if first else 'LAYER ' + str(layer)}</b>\n"
                   f"{policy.symbol} · {side} {lots} lot at {price}\n"
-                  f"no SL/TP — basket TP / trailing / DD guard manage it")
+                  f"SL {sl_pts:.0f} pts ({sl_pts / 100.0:.2f} USC) · no TP — basket TP / trailing manage the exit")
 
 
 def run_grid_cycle(policy: Policy, store: Store, armed: bool,

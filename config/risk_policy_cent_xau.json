@@ -4,7 +4,7 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "XAU Grid Basket v1.11 on the HFM cent account. Every figure in USC unless it says points or lots; the arithmetic is measured (contract 1.0, so 0.01 lot is 0.01 oz and one point is 0.01 USC). There is NO per-position stop loss or take profit in this mode: the cycle is closed by the Basket Take Profit, the Basket Trailing and the Drawdown Guard only. The known cost of that design is accepted here in writing: a cycle that runs against the trend can draw the account down until the 20% drawdown cut fires, which closes the whole basket at a loss of up to about 108 USC from the equity peak. The 25% equity-floor auto-disarm and the daily loss cap remain the last lines of defence.",
+  "note": "XAU Grid Basket v1.11 on the HFM cent account, amended by the operator: every grid layer carries its own stop loss (800 points = 8.00 USC per 0.01 layer), so a runaway cycle is cut layer by layer before the drawdown guard has to fire. Every figure in USC unless it says points or lots; the arithmetic is measured (contract 1.0, so 0.01 lot is 0.01 oz and one point is 0.01 USC). There is no per-position take profit: the cycle is closed by the Basket Take Profit, the Basket Trailing and the Drawdown Guard only. The known cost of the design is accepted in writing: ten layers 80 points apart can draw the basket down to roughly -36 USC even with the per-layer stops, and a strong one-way run can reach the 20% drawdown cut (~108 USC from the equity peak). The 25% equity-floor auto-disarm and the daily loss cap remain the last lines of defence.",
   "account": {
     "reference_equity_usc": "543.0",
     "approx_idr_reference": "88300",
@@ -38,7 +38,8 @@
     "grid_step_points": 80,
     "min_seconds_between": 15,
     "rsi_buy_layer_min": 22,
-    "rsi_sell_layer_max": 78
+    "rsi_sell_layer_max": 78,
+    "layer_sl_points": 800
   },
   "basket": {
     "tp_per_001": 0.5,
