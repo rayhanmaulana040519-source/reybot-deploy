@@ -23,23 +23,24 @@
     "style": "CANDLE_PREDICTOR_MULTI_TRANSACTION",
     "entry": "M1_BREAKOUT_WITH_M5_TREND",
     "hold_limit_seconds": 900,
-    "breakout_bars": 10,
+    "breakout_bars": 2,
     "min_atr_points": 12,
     "m5_fast_ema": 9,
     "m5_slow_ema": 21,
+    "m5_require_cross": false,
     "m5_min_slope_points": 0,
-    "min_body_ratio": 0.45,
+    "min_body_ratio": 0.25,
     "rsi_period": 14,
-    "rsi_buy_min": 52,
-    "rsi_sell_max": 48,
-    "min_push_ratio": 0.25,
+    "rsi_buy_min": 40,
+    "rsi_sell_max": 60,
+    "min_push_ratio": 0,
     "close_on_opposite_candle": true,
     "require_spread_ok": true
   },
   "pyramiding": {
     "enabled": true,
     "max_positions": 3,
-    "min_distance_points": 70,
+    "min_distance_points": 50,
     "require_first_in_profit": true
   },
   "guards": {
@@ -60,7 +61,7 @@
     "assumed_spread_points": 36
   },
   "promotion": {
-    "status": "UNVERIFIED_EDGE",
-    "evidence": "NO DEMO OR LIVE TRACK RECORD EXISTS FOR THIS SYMBOL, AND THE FIRST LIVE PROFILE LOST SIX TIMES IN A ROW. Six stop-outs on 2026-12-08 cost 4.54 USC of 543.0 (0.84%), which is what a 75-point stop on 0.01 lot is worth, and it is why this profile now needs an M5 trend gate, a candle-body gate and an RSI/push gate before any entry. No profitability is claimed."
+    "status": "OPERATOR_ARMED — NO TRACK RECORD",
+    "evidence": "The operator asked for the light profile on 2026-12-08 and accepted that the edge is unproven: the M1 direction of the last two bars is taken as soon as it agrees with the fast M5 EMA, with only a 25% body filter, a neutral RSI band and no push gate. IT IS NOT A THROTTLE IN CODE: no rule in src/execution/mt5_adapter.py or src/strategy/candle_prediction.py ever read this status, so the previous profile was gated by its own filters (a 45% body, a 10-bar range, an RSI band and a push ratio) and by nothing here. The previous six stop-outs cost 4.54 USC of 543.0 (0.84%) and are the only live record; the 220-point stop, the 120-point breakeven, the 45-point spread guard and the 160 USC daily cap stay enforced and no profitability is claimed."
   }
 }

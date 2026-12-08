@@ -32,6 +32,7 @@ DEFAULTS: dict[str, Any] = {
     "min_atr_points": 12,
     "m5_fast_ema": 9,
     "m5_slow_ema": 21,
+    "m5_require_cross": True,
     "m5_min_slope_points": 0.0,
     "rsi_period": 14,
     "rsi_buy_min": 52.0,
@@ -99,8 +100,13 @@ def m5_trend(
     slow: int = 21,
     min_slope_points: float = 0.0,
     point: float = 0.01,
+    require_cross: bool = True,
 ) -> tuple[str, dict[str, float]]:
-    """UP, DOWN or FLAT from the last two closed M5 candles' EMAs."""
+    """UP, DOWN or FLAT from the last two closed M5 candles' EMAs.
+
+    `require_cross` is the slow gate: with it off, the fast EMA's own slope and
+    the price on the fast EMA's side decide, which is the light reading the
+    operator asked for."""
     if len(m5_closes) < slow + 2:
         return "FLAT", {"fast": 0.0, "slow": 0.0, "slope_points": 0.0}
     fast_series = ema(list(m5_closes)[:-1], fast)
@@ -111,11 +117,18 @@ def m5_trend(
     slow_now = slow_series[-1]
     slope = fast_series[-1] - fast_series[-2]
     slope_points = slope / point if point else 0.0
+    price = float(m5_closes[-2])
     detail = {
         "fast": fast_now,
         "slow": slow_now,
         "slope_points": slope_points,
     }
+    if not require_cross:
+        if slope_points > min_slope_points and price >= fast_now:
+            return "UP", detail
+        if slope_points < -min_slope_points and price <= fast_now:
+            return "DOWN", detail
+        return "FLAT", detail
     if fast_now > slow_now and slope_points > min_slope_points:
         return "UP", detail
     if fast_now < slow_now and slope_points < -min_slope_points:
@@ -160,6 +173,7 @@ def predict(
         int(setting(cfg, "m5_slow_ema")),
         float(setting(cfg, "m5_min_slope_points")),
         point,
+        bool(setting(cfg, "m5_require_cross")),
     )
     quality: dict[str, Any] = {
         "atr_points": round(atr_points, 1),

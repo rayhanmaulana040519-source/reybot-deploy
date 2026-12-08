@@ -691,6 +691,18 @@ def main() -> int:
                 decision = candle_decision(policy)
                 store.data["decision"] = decision
                 store.data["book_size"] = len(book)
+                # one line per change of mind, so the log shows the engine
+                # working instead of only the orders it sends
+                stamp = f"{decision['side']}:{decision['reason']}"
+                if stamp != store.data.get("logged_decision"):
+                    store.data["logged_decision"] = stamp
+                    quality = decision.get("quality") or {}
+                    log("ok", f"predict {decision['side'] or 'FLAT'} · {decision['reason']} · "
+                              f"body {quality.get('body_ratio', 0):.2f} · "
+                              f"rsi {quality.get('rsi', 0):.0f} · "
+                              f"m5 {quality.get('trend', '?')} · "
+                              f"atr {quality.get('atr_points', 0):.0f} pts · "
+                              f"{len(book)}/{policy.max_positions} in book")
                 if book and decision["side"] and decision["side"] != book[0]["side"] \
                         and policy.close_on_reversal:
                     # the reversible candle: the whole book leaves together, the
