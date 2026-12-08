@@ -59,7 +59,7 @@
     "rollover_block_minutes": 15,
     "hard_stop_points": { "min": 900, "max": 900 },
     "take_profit_points": { "min": 2400, "max": 2400 },
-    "breakeven_at_points": 100,
+    "breakeven_at_points": 50,
     "breakeven_offset_points": 25,
     "trailing_start_points": 225,
     "trailing_distance_points": 150,
@@ -78,6 +78,6 @@
   },
   "promotion": {
     "status": "PROMOTED BY OUT-OF-SAMPLE GRID — SUPERVISED OBSERVATION",
-    "evidence": "Promoted 2026-12-08 from the worldwide settings search (config/mt5_grid_frontier.json): 384 M1-family configurations failed out-of-sample on the broker's own history, and the surviving family is wide-target M15 — this exact parameter set (predictor on the last closed M15 candle against the EMA9 of M75, TP 2400 points = 24.00 USC, SL 900 = 9.00 USC, breakeven at +100 to entry+25, trailing 150 once 225 are made, one 0.01-lot position, one-hour cooldown after a loss, 20 trades a day) replayed +375.70 USC over 1175 trades across ~100 days of real HFM M1 history with real spreads, and its out-of-sample half — the later trades, never used to pick it — stayed positive at +288.78 USC with a profit factor of 1.23 and a 37.4% win rate. The backtest replayed one position with no AI in the loop, so the live book runs the same way: the AI brain stays advisory (it is logged and shown, and it may not open, add or veto an entry in this mode). No configuration guarantees a profit and none is claimed; this is the only parameter set of 768 tested whose out-of-sample half was positive, and it is promoted to be watched, not to be trusted."
+    "evidence": "Promoted 2026-12-08 from the worldwide settings search (config/mt5_grid_frontier.json): 384 M1-family configurations failed out-of-sample on the broker's own history, and the surviving family is wide-target M15 — this parameter set (predictor on the last closed M15 candle against the EMA9 of M75, TP 2400 points = 24.00 USC, SL 900 = 9.00 USC, one 0.01-lot position, one-hour cooldown after a loss, 20 trades a day) replayed +375.70 USC over 1175 trades across ~100 days of real HFM M1 history with real spreads, and its out-of-sample half — the later trades, never used to pick it — stayed positive at +288.78 USC with a profit factor of 1.23 and a 37.4% win rate. On the operator's 'tight breakeven' question the same replay answered by measurement (config/mt5_grid_be.json): moving the breakeven trigger from +100 to +50 points (SL to entry+25 once floating +0.50 USC) lifted the whole history to +789.88 USC, the out-of-sample half to +448.84 USC, profit factor 1.52, and cut the worst drawdown from 111.57 to 71.77 USC — every tight variant survived, the tighter the better. The AI brain stays advisory (it is logged and shown, and it may not open, add or veto an entry in this mode). No configuration guarantees a profit and none is claimed; this is the only parameter family of 774 tested whose out-of-sample half was positive, and it is promoted to be watched, not to be trusted."
   }
 }

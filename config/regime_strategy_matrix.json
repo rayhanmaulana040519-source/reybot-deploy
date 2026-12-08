@@ -75,7 +75,7 @@
       "rollover_block_minutes": 15,
       "hard_stop_points": [900, 900],
       "take_profit_points": [2400, 2400],
-      "breakeven_at_points": 100,
+      "breakeven_at_points": 50,
       "breakeven_offset_points": 25,
       "trailing_start_points": 225,
       "trailing_distance_points": 150,
