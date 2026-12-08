@@ -239,3 +239,39 @@ The implementation plan, data catalog, risk policy, and acceptance matrix now ex
 - Still to enter by the operator: `GEMINI_API_KEY_1..4`, `TELEGRAM_BOT_TOKEN`
   and `TELEGRAM_CHAT_ID`; the bot token that appeared in the chat should be
   rotated with @BotFather. Paper only: no live order route exists.
+
+
+## MetaTrader 5 on the VPS — why the MT5 board is empty
+- The terminal never starts. Both the MetaQuotes installer and `terminal64.exe`
+  stop on MT5's own message box, "A debugger has been found running in your
+  system. Please, unload it from memory and restart your program." (a 312x102
+  dialog at +356+346, read from the X display with `xwd` and transcribed). The
+  process then stays alive with no main window, no data folder and no log, so it
+  never reaches a login dialog and registers no IPC pipe — which is exactly the
+  `-10003` the adapter has been reporting.
+- Wine itself was measured and is clean, so this is MT5's heuristic and not a
+  misconfigured prefix: `IsDebuggerPresent` 0, PEB `BeingDebugged` 0,
+  `NtGlobalFlag` 0, `ProcessDebugPort` 0 (`STATUS_SUCCESS`),
+  `ProcessDebugObjectHandle` `STATUS_PORT_NOT_SET`, `ProcessDebugFlags` 1 (not
+  debugged), `SystemKernelDebuggerInformation` KernelDebuggerEnabled 0 /
+  KernelDebuggerNotPresent 1, `TracerPid` 0, `ptrace_scope` 1, and the
+  `AeDebug\Debugger` value (wine's `winedbg --auto %ld %ld`) deleted. The same
+  box appears with every other Wine process in the prefix killed
+  (`wineserver -k`), and nothing else runs in that prefix.
+- The bridge is not the problem: `reybot-mt5-bot` connects over RPyC
+  (`accepted`/`welcome`), loads `reybot-cent-xau-hfm-v1`, prints
+  `XAUUSDc · lots 0.01 · live_armed=False`, and only fails at
+  `initialize()`. No order path is reachable and `MT5_LIVE_ARMED` is false.
+- Two HFM facts were wrong and are corrected (both from hfm.com itself): HFM
+  names its MT5 servers by legal entity, `HFMarketsGlobal-Live1` … `Live20` and
+  `HFMarketsGlobal-Demo` — there is no `HFM-Live` — and the terminal that ships
+  those servers is HFM's own installer,
+  `https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe`,
+  while this image installs the generic MetaQuotes terminal, whose server list has
+  no HFM entry. The Cent account is not a separate server: same server, `c`
+  suffix on the symbols (`XAUUSDc`), currency USC.
+- What is left: MT5 needs a real Windows host — a Windows VPS/RDP box running
+  `terminal64.exe` beside the same `src/execution/mt5_adapter.py` (or a
+  broker-side bridge). Wine on this Linux VPS cannot host it, and no further
+  flag on this side changes the verdict. Until then the paper runtime keeps
+  running, `/api/mt5/state` stays `available:false`, and no live order exists.

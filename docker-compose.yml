@@ -56,9 +56,11 @@ services:
     environment:
       CUSTOM_USER: ${VNC_USER:-reybot}
       PASSWORD: ${VNC_PASSWORD:-changeme}
-      # the terminal logs itself in, so it stops sitting on the login dialog and
-      # registers the IPC pipe the bot attaches to. The values come from .env and
-      # stay inside this container's environment.
+      # the terminal logs itself in, so it registers the IPC pipe the bot attaches
+      # to. The values come from .env and stay inside this container's
+      # environment. MT5_SERVER must be one of HFM's own servers
+      # (HFMarketsGlobal-Live1 … Live20, or HFMarketsGlobal-Demo): the generic
+      # MetaQuotes terminal this image installs carries no HFM server at all.
       MT5_CMD_OPTIONS: /login:${MT5_LOGIN:-} /password:${MT5_PASSWORD:-} /server:${MT5_SERVER:-}
     ports:
       - "127.0.0.1:3001:3000"
