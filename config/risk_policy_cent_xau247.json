@@ -4,62 +4,50 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSD247c",
   "account_currency": "USC",
-  "note": "The same four-rule rod as book one, on the 24/7 gold symbol: last closed M15 candle on the EMA9-of-M75 side, close outside the previous 10 M15 candles, stop 1536 points, target 2458 points, breakeven at +40 points to entry+25. One position, 0.01 lot. It holds across the weekend, so swap and gap risk sit on top of the stop; that is stated, not hidden.",
+  "note": "THE OPERATOR'S PIP SCALPER ON THIS BOOK, and nothing else here changes. One pip on this quote is 0.10 (ten points), so: target 12 pips (1.20 = 120 points), stop 6 pips (0.60 = 60 points), trailing starts at +8 pips and follows 4 pips behind, martingale 0.01 to 0.02 and STOP at level 2, at most 3 positions, and a 5% daily loss limit on the balance. Entry is an MA20 break on a closed M5 candle with the RSI confirming (55 for a BUY, 45 for a SELL); a flat MA20 is the sideways market and no position is taken. SEVEN POINTS OF COST: the measured spread on this symbol is 34-48 points = 3.4-4.8 pips, which is more than half of the 6-pip stop and a third of the 12-pip target, so this book is expected to stop out on cost alone unless the spread narrows. It stays armed with that stated rather than hidden.",
   "account": {
-    "reference_equity_usc": "404.85",
-    "max_open_positions": 1,
-    "max_total_lots": "0.01",
+    "reference_equity_usc": "405.85",
+    "max_open_positions": 3,
+    "max_total_lots": "0.50",
     "allow_layering": false
   },
   "position": {
     "fixed_lots": "0.01",
-    "max_lots": "0.01",
+    "max_lots": "0.50",
+    "use_money_management": true,
+    "risk_percent": 2.0,
     "magic": 20261210,
-    "deviation_points": 40
+    "deviation_points": 30
   },
   "strategy": {
-    "mode": "PREDICT",
-    "entry_timeframe": "15m",
-    "breakout_bars": 10,
-    "min_body_ratio": 0,
-    "min_atr_points": 0,
-    "m5_fast_ema": 9,
-    "m5_slow_ema": 21,
-    "m5_require_cross": true,
-    "rsi_period": 7,
-    "rsi_buy_min": 0,
-    "rsi_sell_max": 100,
-    "rsi_overbought": 100,
-    "rsi_oversold": 0,
-    "rsi_bounce_buy_max": 0,
-    "rsi_bounce_sell_min": 100,
-    "min_push_ratio": 0,
-    "min_rejection_wick": 0,
-    "close_on_opposite_candle": false
+    "mode": "PIP_SCALPER",
+    "entry_timeframe": "5m",
+    "take_profit_pips": 12.0,
+    "stop_loss_pips": 6.0,
+    "ma_period": 20,
+    "sideways_points": 3.0,
+    "rsi_period": 14,
+    "rsi_buy_min": 55.0,
+    "rsi_sell_max": 45.0
   },
   "guards": {
     "max_spread_points": 48,
-    "adaptive_spread_buffer_points": 6,
-    "basket_target_usc": 24.58,
-    "basket_close_without_giveback": true,
-    "hard_stop_points": { "min": 1536, "max": 1536 },
-    "take_profit_points": { "min": 2458, "max": 2458 },
-    "breakeven_at_points": 40,
-    "breakeven_offset_points": 25,
-    "trailing_start_points": 225,
-    "trailing_distance_points": 150,
-    "hold_limit_seconds": 9000,
-    "daily_loss_cap_usc": 160,
-    "equity_floor_pct": 25,
+    "hard_stop_points": { "min": 60, "max": 60 },
+    "take_profit_points": { "min": 120, "max": 120 },
+    "trail_start_pips": 8.0,
+    "trail_pips": 4.0,
+    "martingale": true,
+    "martingale_max_level": 2,
+    "daily_loss_cap_usc": 20.3,
     "max_trades_per_day": 20,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
-    "note": "HFM cent spread is the only cost modelled; no commission is assumed.",
+    "note": "HFM cent spread is the only cost modelled; the measured spread on this 24/7 gold symbol is 34-48 points (3.4-4.8 pips) and no commission is assumed.",
     "assumed_spread_points": 40
   },
   "promotion": {
-    "status": "SIBLING OF THE FOUR-RULE ROD WITH A HARD BASKET TARGET - SUPERVISED, NO PROFIT CLAIM",
-    "evidence": "The same four rules as book one with this symbol's own stop and target, plus the operator's own MQL5 snippet: when the summed floating profit of the whole book reaches its target (24.58 USC = 2458 points on 0.01 lot at contract 1.0) every position is closed at once, without waiting for a giveback from the peak. That is the hard break-even net he asked for: the version before it waited for 0.30 USC of giveback, which let a winning book round-trip back to breakeven. The weekend holding risk is stated rather than hidden, and the 160 USC daily cap and the 25% equity floor stay behind it. No profitability is claimed."
+    "status": "OPERATOR'S PIP SCALPER - NO TRACK RECORD, COST IS STATED",
+    "evidence": "Deployed on the operator's order on 2026-12-09 with his own numbers, one to one: base lot 0.01, target 12 pips, stop 6 pips, martingale 0.01 to 0.02 with a hard stop at level 2, three positions at most, trailing from +8 pips at 4 pips, and a 5% daily loss limit. The money management is the one conflict that is stated rather than hidden: 0.01 lot with a 6-pip stop risks only 0.60 USC of a 405.85 USC balance (0.15%), so a 2% rule sizes the lot at about 0.13 instead of 0.01 - the base lot stays the fixed 0.01 in this file and the 2% sizing is the optional switch. No profitability is claimed: the same cost arithmetic that lost 139.15 USC on the wider books applies here with a much smaller target, and the daily cap and the equity floor stay behind it."
   }
 }

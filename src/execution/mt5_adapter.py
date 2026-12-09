@@ -328,6 +328,73 @@ class Policy:
     def stale_tick_seconds(self) -> int:
         return int(self.raw.get("guards", {}).get("fail_closed_on_stale_tick_seconds", 15))
 
+    # ---- the pip scalper book (the operator's own MQL5 design) --------------
+    @property
+    def pip_mode(self) -> bool:
+        """A book may run the operator's pip scalper instead of the candle
+        engine: MA20 + RSI entry, pips for the stop and the target."""
+        return self.strategy_mode == "PIP_SCALPER"
+
+    @property
+    def pip_size(self) -> float:
+        """One pip in price: ten points on a 2, 3 or 5 digit quote, so on
+        XAUUSDc (point 0.01) one pip is 0.10 and never 0.01."""
+        digits = int(self.raw.get("_digits", 2))
+        point = float(self.raw.get("_point", 0.01))
+        return point * 10.0 if digits in (2, 3, 5) else point
+
+    @property
+    def pip_tp_pips(self) -> float:
+        return float(self.raw.get("strategy", {}).get("take_profit_pips", 12.0))
+
+    @property
+    def pip_sl_pips(self) -> float:
+        return float(self.raw.get("strategy", {}).get("stop_loss_pips", 6.0))
+
+    @property
+    def ma_period(self) -> int:
+        return int(self.raw.get("strategy", {}).get("ma_period", 20))
+
+    @property
+    def sideways_points(self) -> float:
+        return float(self.raw.get("strategy", {}).get("sideways_points", 3.0))
+
+    @property
+    def pip_rsi_period(self) -> int:
+        return int(self.raw.get("strategy", {}).get("rsi_period", 14))
+
+    @property
+    def pip_rsi_buy_min(self) -> float:
+        return float(self.raw.get("strategy", {}).get("rsi_buy_min", 55.0))
+
+    @property
+    def pip_rsi_sell_max(self) -> float:
+        return float(self.raw.get("strategy", {}).get("rsi_sell_max", 45.0))
+
+    @property
+    def pip_trail_start_pips(self) -> float:
+        return float(self.raw.get("guards", {}).get("trail_start_pips", 8.0))
+
+    @property
+    def pip_trail_pips(self) -> float:
+        return float(self.raw.get("guards", {}).get("trail_pips", 4.0))
+
+    @property
+    def money_management(self) -> bool:
+        return bool(self.raw.get("position", {}).get("use_money_management", True))
+
+    @property
+    def risk_percent(self) -> float:
+        return float(self.raw.get("position", {}).get("risk_percent", 2.0))
+
+    @property
+    def martingale_enabled(self) -> bool:
+        return bool(self.raw.get("guards", {}).get("martingale", True))
+
+    @property
+    def martingale_max_level(self) -> int:
+        return int(self.raw.get("guards", {}).get("martingale_max_level", 2))
+
 
 def load_policy(path: str | None = None, expected_symbol: str | None = None) -> Policy:
     target = path or POLICY_PATH
@@ -340,6 +407,14 @@ def load_policy(path: str | None = None, expected_symbol: str | None = None) -> 
         raise SystemExit("MT5 POLICY ID MISMATCH")
     if raw.get("symbol") != symbol:
         raise SystemExit("MT5 POLICY SYMBOL MISMATCH")
+    if raw.get("strategy", {}).get("mode") == "PIP_SCALPER":
+        # the pip book sizes the lot from the balance at 2% risk, so its cap is
+        # the money-management cap and not the fixed 0.01 of the other books
+        if float(raw.get("position", {}).get("max_lots", 0)) > 0.50:
+            raise SystemExit("MT5 PIP POLICY MUST CAP 0.50 LOTS PER POSITION")
+        if float(raw.get("account", {}).get("max_total_lots", 0)) > 0.50:
+            raise SystemExit("MT5 PIP POLICY MUST CAP 0.50 LOTS IN TOTAL")
+        return Policy(raw)
     if float(raw.get("account", {}).get("max_open_positions", 0)) > 10:
         raise SystemExit("MT5 POLICY MUST CAP TEN POSITIONS")
     if float(raw.get("position", {}).get("max_lots", 0)) > 0.01:
@@ -637,6 +712,14 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         note_close_result(policy, store, float(position.profit))
         if float(position.profit) < 0:
             store.data["last_loss_at"] = time.time()
+            # one closed loss moves the pip book to its martingale level; a win
+            # puts it back to the base, and the level never passes its cap
+            store.data["martingale_level"] = min(
+                int(store.data.get("martingale_level") or 0) + 1,
+                int(policy.martingale_max_level) if policy.pip_mode else 99,
+            )
+        elif policy.pip_mode:
+            store.data["martingale_level"] = 0
         else:
             # a green close on the side the streak asked for pays the reversal
             # off, so the bias is spent and both directions weigh equally again
@@ -655,6 +738,153 @@ def close_position(policy: Policy, position: Any, reason: str, store: Store) -> 
         store.save()
     else:
         log("wa", f"close refused on {position.ticket} — {getattr(res, 'retcode', 'none')}")
+
+
+def pip_size_of(info: Any) -> float:
+    """One pip in price: ten points on a 2, 3 or 5 digit quote, so on XAUUSDc
+    (point 0.01) one pip is 0.10 and never 0.01."""
+    point = float(getattr(info, "point", 0.01) or 0.01)
+    digits = int(getattr(info, "digits", 2) or 2)
+    return point * 10.0 if digits in (2, 3, 5) else point
+
+
+def pip_signal(policy: Policy, info: Any) -> dict[str, Any]:
+    """The operator's entry: an MA20 break on a closed M5 candle with the RSI
+    confirming, and a flat MA20 counted as the sideways market he refuses."""
+    need = max(policy.ma_period + 6, 30)
+    rates = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, need)
+    if rates is None or len(rates) < policy.ma_period + 6:
+        return {"side": None, "reason": "NO_RATES", "quality": {}}
+    closes = [float(r["close"]) for r in rates]
+    span = policy.ma_period
+
+    def ma_at(index: int) -> float:
+        window = closes[index - span + 1:index + 1]
+        return sum(window) / float(len(window))
+
+    ma_now = ma_at(-2)
+    ma_prev = ma_at(-3)
+    ma_old = ma_at(-5)
+    point = float(info.point)
+    slope_points = (ma_now - ma_old) / point if point else 0.0
+    rsi_now = rsi_of(closes[:-1], policy.pip_rsi_period)
+    quality = {
+        "ma20": round(ma_now, 2),
+        "ma_slope_points": round(slope_points, 1),
+        "rsi": round(rsi_now, 1),
+        "close": closes[-2],
+    }
+    # a flat average is the sideways market: no side, no order
+    if abs(slope_points) < policy.sideways_points:
+        return {"side": None, "reason": "SIDEWAYS", "quality": quality}
+    close_now = closes[-2]
+    close_prev = closes[-3]
+    if close_now > ma_now and close_prev <= ma_prev and rsi_now >= policy.pip_rsi_buy_min:
+        return {"side": "BUY", "reason": "MA20_BREAK_UP", "quality": quality}
+    if close_now < ma_now and close_prev >= ma_prev and rsi_now <= policy.pip_rsi_sell_max:
+        return {"side": "SELL", "reason": "MA20_BREAK_DOWN", "quality": quality}
+    return {"side": None, "reason": "NO_SIGNAL", "quality": quality}
+
+
+def pip_lot(policy: Policy, store: Store, info: Any, balance: float) -> tuple[float, str]:
+    """The lot for the next pip order: 2% of the balance (or the base lot when
+    the money management is off), then the martingale step, never past level 2."""
+    account = MT5.account_info()
+    units = 100.0 if account is not None and str(account.currency) == "USC" else 1.0
+    contract = float(getattr(info, "trade_contract_size", 1.0) or 1.0)
+    loss_per_lot = policy.pip_sl_pips * pip_size_of(info) * contract * units
+    lot = float(policy.lots)
+    if policy.money_management and loss_per_lot > 0:
+        lot = (balance * policy.risk_percent / 100.0) / loss_per_lot
+    level = int(store.data.get("martingale_level") or 0)
+    label = "BASE"
+    if policy.martingale_enabled and level > 0:
+        if level >= policy.martingale_max_level:
+            return 0.0, f"STOP_LEVEL_{policy.martingale_max_level}"
+        level += 1
+        lot = float(policy.lots) * (2.0 ** (level - 1))
+        label = f"MARTINGALE_LEVEL_{level}"
+    step = float(getattr(info, "volume_step", 0.01) or 0.01)
+    lot = max(step, int(lot / step) * step)
+    lot = min(lot, float(getattr(info, "volume_max", 100.0) or 100.0), 0.50)
+    return round(lot, 2), label
+
+
+def pip_trail(policy: Policy, info: Any, tick: Any) -> None:
+    """After +8 pips the stop follows four pips behind the price, never back."""
+    point = float(info.point)
+    start = policy.pip_trail_start_pips * pip_size_of(info) / point
+    distance = policy.pip_trail_pips * pip_size_of(info) / point
+    for position in MT5.positions_get(symbol=policy.symbol) or []:
+        is_buy = position.type == 0
+        price = float(tick.bid if is_buy else tick.ask)
+        gain_points = ((price - position.price_open) if is_buy
+                       else (position.price_open - price)) / point
+        if gain_points < start:
+            continue
+        new_sl = price - distance * point if is_buy else price + distance * point
+        better = ((new_sl > position.sl and new_sl < price) if is_buy
+                  else ((position.sl == 0 or new_sl < position.sl) and new_sl > price))
+        if not better:
+            continue
+        req = {
+            "action": MT5.TRADE_ACTION_SLTP,
+            "symbol": policy.symbol,
+            "position": int(position.ticket),
+            "sl": round(new_sl, int(info.digits)),
+            "tp": float(position.tp),
+            "magic": MAGIC,
+        }
+        res = MT5.order_send(req)
+        if res is None or res.retcode != MT5.TRADE_RETCODE_DONE:
+            log("wa", f"trail refused on {position.ticket} — {getattr(res, 'retcode', 'none')}")
+
+
+def run_pip_cycle(policy: Policy, store: Store, armed: bool,
+                  snap: dict[str, Any], info: Any, tick: Any) -> None:
+    """The operator's pip scalper on its own book, and nothing else changes."""
+    balance = float(snap.get("balance") or 0.0)
+    store.data["equity"] = float(snap.get("equity") or 0.0)
+    book = open_book(policy)
+    reasons = Guard.evaluate(policy, store, info, tick, float(snap.get("equity") or 0.0))
+    pip_trail(policy, info, tick)
+    decision = pip_signal(policy, info)
+    store.data["decision"] = decision
+    store.data["book_size"] = len(book)
+    stamp = f"{decision['side']}:{decision['reason']}"
+    if stamp != store.data.get("logged_decision"):
+        store.data["logged_decision"] = stamp
+        quality = decision.get("quality") or {}
+        log("ok", f"pip predict {decision['side'] or 'FLAT'} · {decision['reason']} · "
+                  f"ma20 {quality.get('ma20', 0):.2f} (slope {quality.get('ma_slope_points', 0):.0f} pts) · "
+                  f"rsi {quality.get('rsi', 0):.0f} · {len(book)}/{policy.max_positions} in book · "
+                  f"martingale level {int(store.data.get('martingale_level') or 0)}")
+    if not armed:
+        if decision["side"]:
+            log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
+        return
+    if reasons:
+        if store.data.get("logged_hold") != ",".join(reasons):
+            store.data["logged_hold"] = ",".join(reasons)
+            log("wa", f"orders held — {','.join(reasons)}")
+        return
+    store.data["logged_hold"] = ""
+    if not decision["side"]:
+        return
+    if len(book) >= policy.max_positions:
+        if store.data.get("logged_book") != "POSITION_LIMIT":
+            store.data["logged_book"] = "POSITION_LIMIT"
+            log("wa", f"entries held — {len(book)} of {policy.max_positions} positions open")
+        return
+    store.data["logged_book"] = ""
+    lot, why = pip_lot(policy, store, info, balance)
+    if lot <= 0:
+        if store.data.get("logged_book") != why:
+            store.data["logged_book"] = why
+            log("wa", f"no entry — martingale stopped at level {policy.martingale_max_level}")
+        return
+    open_order(policy, decision["side"], store, decision,
+               lot_override=lot, reason_line=why)
 
 
 def candle_decision(policy: Policy) -> dict[str, Any]:
@@ -919,7 +1149,8 @@ def open_book(policy: Policy) -> list[dict[str, Any]]:
 
 
 def open_order(policy: Policy, side: str, store: Store,
-               decision: dict[str, Any] | None = None, pyramid: bool = False) -> None:
+               decision: dict[str, Any] | None = None, pyramid: bool = False,
+               lot_override: float | None = None, reason_line: str = "") -> None:
     info = MT5.symbol_info(policy.symbol)
     tick = MT5.symbol_info_tick(policy.symbol)
     if not info or not tick:
@@ -931,19 +1162,26 @@ def open_order(policy: Policy, side: str, store: Store,
         log("wa", "account does not allow trading — no order sent")
         return
     point = float(info.point)
-    # the policy states its own band and there is no hidden floor in code: the
-    # stop is the top of the band, so a 180-point policy really is 180 points
-    stop_points = min(max(policy.stop_points[0], 1.0), policy.stop_points[1])
-    low, high = policy.take_profit_range
-    target_points = min(max(policy.take_profit_points, low), high)
+    if policy.pip_mode:
+        # the pip book's stop and target are pips, converted with the same
+        # pip size the entry used, so 6 pips on XAUUSDc is 60 points and not 6
+        stop_points = policy.pip_sl_pips * pip_size_of(info) / point
+        target_points = policy.pip_tp_pips * pip_size_of(info) / point
+    else:
+        # the policy states its own band and there is no hidden floor in code:
+        # the stop is the top of the band, so a 180-point policy is 180 points
+        stop_points = min(max(policy.stop_points[0], 1.0), policy.stop_points[1])
+        low, high = policy.take_profit_range
+        target_points = min(max(policy.take_profit_points, low), high)
     is_buy = side == "BUY"
     price = float(tick.ask if is_buy else tick.bid)
     sl = price - stop_points * point if is_buy else price + stop_points * point
     tp = price + target_points * point if is_buy else price - target_points * point
+    volume = float(lot_override) if lot_override else float(policy.lots)
     req = {
         "action": MT5.TRADE_ACTION_DEAL,
         "symbol": policy.symbol,
-        "volume": policy.lots,
+        "volume": volume,
         "type": MT5.ORDER_TYPE_BUY if is_buy else MT5.ORDER_TYPE_SELL,
         "price": price,
         "sl": round(sl, int(info.digits)),
@@ -1823,6 +2061,18 @@ def main() -> int:
     interval = int(os.environ.get("MT5_POLL_SECONDS", "5"))
     while True:
         for policy, store, brain_enabled in books:
+            if policy.pip_mode:
+                # the pip book keeps its own cycle: MA20 + RSI entry, pip
+                # stop and target, its own trailing and its martingale step
+                snap = account_snapshot(policy)
+                if snap.get("available"):
+                    store.roll_day(snap["equity"])
+                    store.data["account"] = snap
+                    info = MT5.symbol_info(policy.symbol)
+                    tick = MT5.symbol_info_tick(policy.symbol)
+                    run_pip_cycle(policy, store, armed, snap, info, tick)
+                    store.save()
+                continue
             run_cycle(policy, store, armed, brain_enabled, interval)
         time.sleep(interval)
 
