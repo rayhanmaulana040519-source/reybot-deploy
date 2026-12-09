@@ -2,9 +2,9 @@
   "policy_id": "reybot-cent-usdsgd-v1",
   "mode": "LIVE",
   "venue": "MT5_HFM_CENT",
-  "symbol": "USDSGD",
+  "symbol": "USDSGDc",
   "account_currency": "USC",
-  "note": "BOOK 4 - the operator's USDSGD pip scalper on the same terminal: 1 pip on a 5-digit quote is 10 points, so the target is 20 pips (200 points), the stop 15 pips (150 points), the trailing starts at +10 pips and steps 6, the basket target is 25 pips and the daily cap is 5% of the balance. IT IS NOT A GOLD BOOK AND IT IS NOT A MEASURED WINNER: the twelve-symbol sweep of 2026-12-09 replayed the FX pairs on real bars and every one of them lost out-of-sample (profit factor 0.2-0.7), so this pair is deployed on the operator's order and not on evidence. The profit currency is SGD, not the account currency, so the lot is sized through an explicit SGD-to-USC conversion rather than assumed.",
+  "note": "BOOK 4 - the operator's USDSGD pip scalper on the same terminal. THE SYMBOL IS USDSGDc, not USDSGD: this broker lists every SGD pair with the cent suffix (the terminal's own list holds AUDSGDc, CHFSGDc, EURSGDc, GBPSGDc, SGDJPYc and USDSGDc, and plain USDSGD does not exist), which is exactly why the book sat on NO_TICK with a 0.01-lot policy that could never fill. 1 pip on a 5-digit quote is 10 points, so the target is 15 pips (150 points), the stop 12 pips (120 points), the trailing starts at +8 pips and steps 5, the basket target is 20 pips and the daily cap is 10% of the balance. IT IS NOT A GOLD BOOK AND IT IS NOT A MEASURED WINNER: the twelve-symbol sweep of 2026-12-09 replayed the FX pairs on real bars and every one of them lost out-of-sample (profit factor 0.2-0.7), so this pair is deployed on the operator's order and not on evidence. The profit currency is SGD, so the lot is sized through an explicit SGD-to-USC conversion rather than assumed.",
   "account": {
     "reference_equity_usc": "394.27",
     "max_open_positions": 5,

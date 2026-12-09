@@ -30,7 +30,7 @@ $env:MT5_LIVE_ARMED = 'false'
 # and the USDSGD pip book, each with its own policy, state file and magic
 # number. Nothing is switched off here; the brain and the history-dump duty ride
 # on the first book.
-$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":false},{"symbol":"USDSGD","policy":"C:\\REYBOT\\risk_policy_cent_usdsgd.json","state":"mt5-state-usdsgd.json","brain":false}]'
+$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":false},{"symbol":"USDSGDc","policy":"C:\\REYBOT\\risk_policy_cent_usdsgd.json","state":"mt5-state-usdsgd.json","brain":false}]'
 
 if (-not (Test-Path $share)) {
   & net use $share /persistent:yes 2>&1 | Out-Null
