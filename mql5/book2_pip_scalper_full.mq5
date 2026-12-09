@@ -38,6 +38,10 @@ input double   InpRSIBuyMin           = 55.0;   // BUY needs RSI at least
 input double   InpRSISellMax          = 45.0;   // SELL needs RSI at most
 input double   InpSidewaysPoints      = 3.0;    // MA20 slope under this (points) = sideways
 
+input group "=== Close ==="
+input bool     InpUseBasketClose      = true;   // Close the whole book at the basket target
+input double   InpBasketTargetPips     = 12.0;   // Basket target (pips of the summed profit)
+
 input group "=== Account guards ==="
 input double   InpDailyLossPercent   = 5.0;    // Daily loss limit (% of balance)
 input int      InpSlippagePoints     = 30;     // Max slippage (points, market execution)
@@ -132,6 +136,43 @@ double NextLot(int &level, string &why)
       why = "MARTINGALE_LEVEL_" + IntegerToString(level);
    }
    return NormalizeLot(lot);
+}
+
+//--- close: the summed floating profit of the book reaches its target --------
+double BasketProfit()
+{
+   double total = 0.0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      total += PositionGetDouble(POSITION_PROFIT)
+               + PositionGetDouble(POSITION_SWAP);
+   }
+   return total;
+}
+
+//--- close all: every position of this book leaves together ----------------
+void CloseAll(string reason)
+{
+   int closed = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if(trade.PositionClose(ticket)) closed++;
+      else Print("close refused on ", ticket, " retcode ", trade.ResultRetcode());
+   }
+   if(closed > 0)
+   {
+      PrintFormat("close all · %s · %d position(s) · basket %.2f USC",
+                  reason, closed, BasketProfit());
+      LogTrade("CLOSE_ALL", 0.0, 0.0, 0.0, 0.0, reason);
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -348,6 +389,19 @@ void OnTick()
    }
 
    ManageTrailing();
+
+   // the basket target: the whole book banks together once the summed
+   // floating profit reaches 12 pips, without waiting for a giveback
+   if(InpUseBasketClose && CountMyPositions() > 0)
+   {
+      // the basket profit is in the account currency, so the target converts
+      // pips through the contract size and the base lot: 12 pips on 0.01 lot of
+      // XAUUSD is 12 x 0.10 x 0.01 oz = 1.20 USC
+      double contract = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE);
+      double basketTarget = InpBasketTargetPips * g_pip * InpBaseLot * contract * g_units;
+      if(BasketProfit() >= basketTarget)
+         CloseAll("BASKET_TP");
+   }
 
    // one order per closed bar at most
    datetime barTime = (datetime)SeriesInfoInteger(_Symbol, InpTimeframe, SERIES_LASTBAR_DATE);
