@@ -840,6 +840,11 @@ def pip_lot(policy: Policy, store: Store, info: Any, balance: float) -> tuple[fl
 
 def pip_trail(policy: Policy, info: Any, tick: Any) -> None:
     """After +8 pips the stop follows four pips behind the price, never back."""
+    # a symbol the terminal has not subscribed yet answers None here, and this used
+    # to end the whole adapter with AttributeError on 2026-12-09 (the exit code 1
+    # that left every book frozen): a missing tick is a reason, not a crash
+    if info is None or tick is None:
+        return
     point = float(info.point)
     start = policy.pip_trail_start_pips * pip_size_of(info) / point
     distance = policy.pip_trail_pips * pip_size_of(info) / point
@@ -925,6 +930,17 @@ def run_pip_cycle(policy: Policy, store: Store, armed: bool,
     book = open_book(policy)
     record_pip_closes(policy, store, book)
     book = open_book(policy)
+    if info is None or tick is None:
+        # a symbol the terminal has not subscribed to yet: ask it to add the
+        # symbol to Market Watch, then stay idle this cycle instead of raising,
+        # so one missing pair never stops the other books
+        try:
+            MT5.symbol_select(policy.symbol, True)
+        except Exception:
+            pass
+        store.data["last_error"] = "NO_TICK"
+        store.save()
+        return
     reasons = Guard.evaluate(policy, store, info, tick, float(snap.get("equity") or 0.0))
     pip_trail(policy, info, tick)
     # the basket target banks the whole book, whatever the entry guards say: a
