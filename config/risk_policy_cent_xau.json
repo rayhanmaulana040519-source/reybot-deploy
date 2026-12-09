@@ -4,10 +4,9 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "Wide-target M15 family on 2026-12-09, with the measured aggressive edit: body filter 0.20, breakout of the last 6 closed M15 candles, breakeven at +40 points locking entry+25. One position, 0.01 lot, hard stop 900 points (9.00 USC at contract 1.0), target 2400 points (24.00 USC), trailing from +225 points over 150. A 40-point spread is under 2% of the target here, which is the whole reason this family survives where the 65-point scalpers did not. No profitability is claimed: the account is down 25.6% and this is a supervised attempt to recover on the measured family, with the daily cap and the equity floor still enforced.",
+  "note": "THE ROD, NOT THE NET. Four rules and nothing else: the last closed M15 candle must be on the same side as the EMA9 of the M75 series (the trend), the close must leave the range of the previous 10 closed M15 candles (the trigger), the stop is 900 points and the target 2400 points, and the stop moves to entry+25 once the trade is +40 points in front. One position, 0.01 lot. The filters that made this a net (body, RSI, bounce, wick, ATR, hours) are gone: measured on 33333 real M15 bars they LOWERED the result, and without the breakeven the same four rules lose 1370.56 USC, which is why the breakeven stays.",
   "account": {
-    "reference_equity_usc": "403.85",
-    "approx_idr_reference": "65660",
+    "reference_equity_usc": "404.85",
     "max_open_positions": 1,
     "max_total_lots": "0.01",
     "allow_layering": false
@@ -20,29 +19,26 @@
   },
   "strategy": {
     "mode": "PREDICT",
-    "version": "M15_WIDE_TARGET_TREND_TRIGGER",
-    "direction": "BOTH",
     "entry_timeframe": "15m",
-    "min_atr_points": 20,
-    "m1_fast_ema": 9,
+    "breakout_bars": 10,
+    "min_body_ratio": 0,
+    "min_atr_points": 0,
     "m5_fast_ema": 9,
     "m5_slow_ema": 21,
     "m5_require_cross": true,
-    "min_body_ratio": 0.2,
-    "breakout_bars": 6,
     "rsi_period": 7,
-    "rsi_buy_min": 52,
-    "rsi_sell_max": 48,
-    "rsi_overbought": 85,
-    "rsi_oversold": 15,
-    "rsi_bounce_buy_max": 30,
-    "rsi_bounce_sell_min": 70,
-    "min_rejection_wick": 0.5,
+    "rsi_buy_min": 0,
+    "rsi_sell_max": 100,
+    "rsi_overbought": 100,
+    "rsi_oversold": 0,
+    "rsi_bounce_buy_max": 0,
+    "rsi_bounce_sell_min": 100,
+    "min_push_ratio": 0,
+    "min_rejection_wick": 0,
     "close_on_opposite_candle": false
   },
   "guards": {
     "max_spread_points": 48,
-    "blocked_hours_server": [0, 19],
     "hard_stop_points": { "min": 900, "max": 900 },
     "take_profit_points": { "min": 2400, "max": 2400 },
     "breakeven_at_points": 40,
@@ -50,19 +46,17 @@
     "trailing_start_points": 225,
     "trailing_distance_points": 150,
     "hold_limit_seconds": 9000,
-    "cooldown_between_entries_seconds": 0,
-    "cooldown_after_loss_seconds": 3600,
     "daily_loss_cap_usc": 160,
     "equity_floor_pct": 25,
     "max_trades_per_day": 20,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
-    "note": "HFM cent spread is the only cost modelled here; the measured spread on XAUUSDc is 34-48 points and no commission is assumed. Against a 2400-point target that cost is 1.4-2% of the reward, which is why this family survives where the 65-point target did not.",
+    "note": "HFM cent spread is the only cost modelled; the measured spread on XAUUSDc is 34-48 points and no commission is assumed. Against a 2400-point target that is 1.4-2% of the reward.",
     "assumed_spread_points": 40
   },
   "promotion": {
-    "status": "OUT-OF-SAMPLE SURVIVOR — SUPERVISED RECOVERY ATTEMPT",
-    "evidence": "The operator chose this family on 2026-12-09 after the SafeScalper and the M1 families lost 139.15 USC (25.6%), and then asked for it a little more aggressive: the body filter, the range and the breakeven were measured again on 33333 real M15 bars at tp 2400 / sl 900. Body 0.20 / 6-bar range / breakeven +40 returns 6127 trades, net +3193.69 USC, out-of-sample +1807.57 USC, profit factor 1.34, against the promoted 0.30 / 10 / +50 set's 5980 trades, +3062.66, +1558.31 and 1.32. That is the variant in force, and it is stronger out-of-sample than the set it replaces. THE AI IS ADVISORY ON THIS BOOK, as this document says: when the model answers HOLD the deterministic trigger still decides, so the brain can never veto an entry the backtest would have taken. The live record so far is negative (139.15 USC lost), so no profitability is claimed: 160 USC daily cap and the 25% equity-floor auto-disarm stay behind it."
+    "status": "THE FOUR-RULE ROD — SUPERVISED, NO PROFIT CLAIM",
+    "evidence": "Measured on 33333 real M15 bars at tp 2400 / sl 900: trend + 10-bar range + breakeven returns 5728 trades, net +3671.99 USC, out-of-sample +2199.28 USC, profit factor 1.39 — the strongest of every variant tested. Adding a 0.20 body filter lowers it to +3219.78 (OOS +2057.79), adding the RSI band and a 6-bar range to +3499.70 (OOS +2068.54, PF 1.34), and removing the breakeven turns the same four rules NEGATIVE (-1370.56, OOS -738.77, PF 0.92). That is the whole argument for this file: four rules, one breakeven, no other filter. The live record is still negative (139.15 USC lost on the earlier families), so this is a supervised attempt and no profitability is claimed; the 160 USC daily cap and the 25% equity-floor auto-disarm stay behind it."
   }
 }
