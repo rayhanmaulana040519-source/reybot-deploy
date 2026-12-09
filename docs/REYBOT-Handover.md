@@ -300,3 +300,23 @@ The implementation plan, data catalog, risk policy, and acceptance matrix now ex
   `trade_allowed` is false, so no order would be accepted; `MT5_LIVE_ARMED`
   stays `false` in `run-mt5.ps1` until the operator funds the account and arms
   it. Nothing has been traded.
+- 2026-12-09 18:15 — **the operator ordered only the `USDSGDc` book to run.**
+  `MT5_BOOKS` in `src/execution/windows/run-mt5.ps1` carries one entry
+  (`USDSGDc`, `risk_policy_cent_usdsgd.json`, `mt5-state-usdsgd.json`,
+  `brain:true`); the other three are kept as comments so switching back is one
+  edit. `MT5_SYMBOL` and `MT5_POLICY_PATH` are also set **after** `mt5.env` is
+  read, because that file carried `MT5_SYMBOL=XAUUSDc` and the boot line named a
+  symbol the terminal no longer trades. The other three books were stopped only
+  after the account read **0 open positions** (18:08), so none was left
+  unmanaged; the three state files stay in the share.
+- Observed after the switch (guest log and a read-only MT5 report): the boot
+  line reads `USDSGDc · digits 5 · point 1e-05`, one `python.exe` adapter runs,
+  the book holds one SELL 0.02 at 1.29173 with no SL/TP (its policy has no
+  per-position stop and banks the basket at +20 USC), the measured spread is 157
+  points against the 260 guard, and the account reads balance 93.04 / equity
+  90.57 USC. This supersedes the `balance 0.0`, `MT5_LIVE_ARMED false` and
+  "nothing has been traded" lines above: the account is funded, `mt5.env` arms
+  the adapter (`MT5_LIVE_ARMED=true`) and positions have opened and closed.
+  The orders on the three stopped books were closed before the switch and their
+  P&amp;L is real; the settings that produced it (no daily cap, no equity floor,
+  no stop) are the operator's own and are not a claim of an edge.
