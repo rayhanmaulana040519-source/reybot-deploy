@@ -840,11 +840,62 @@ def pip_trail(policy: Policy, info: Any, tick: Any) -> None:
             log("wa", f"trail refused on {position.ticket} — {getattr(res, 'retcode', 'none')}")
 
 
+def record_pip_closes(policy: Policy, store: Store, book: list[dict[str, Any]]) -> None:
+    """A stop or a target closes a position on the server, so this notices the
+    ticket has gone and sets the martingale level from what the deal made: one
+    closed loss moves it up, a win puts it back to the base, and the level never
+    passes its cap. The book's own closes are already recorded by close_position."""
+    seen = store.data.get("pip_tickets") or {}
+    live = {int(p["ticket"]) for p in book}
+    gone = [int(ticket) for ticket in seen if int(ticket) not in live]
+    level = int(store.data.get("martingale_level") or 0)
+    for ticket in gone:
+        profit = 0.0
+        found = False
+        for deal in MT5.history_deals_get(position=int(ticket)) or []:
+            if int(getattr(deal, "entry", 0)) in (1, 2, 3):   # DEAL_ENTRY_OUT
+                profit += (float(deal.profit) + float(deal.swap)
+                           + float(deal.commission))
+                found = True
+        if not found:
+            log("wa", f"closed {ticket} without a deal record — martingale unchanged")
+            seen.pop(str(ticket), None)
+            seen.pop(ticket, None)
+            continue
+        if profit < 0:
+            level = min(level + 1, policy.martingale_max_level)
+            store.data["last_loss_at"] = time.time()
+            kind = "SL"
+        else:
+            level = 0
+            kind = "TP"
+        store.data["closed"] = (store.data.get("closed") or [])[-99:] + [{
+            "ticket": int(ticket),
+            "profit": round(profit, 2),
+            "reason": kind,
+            "at": now_utc().isoformat(),
+        }]
+        log("ok", f"closed {ticket} · {profit:+.2f} USC · {kind} · "
+                  f"martingale level {level}/{policy.martingale_max_level}")
+        send_telegram(f"<b>REYBOT · MT5 CLOSE</b>\n{policy.symbol} · {kind} · "
+                      f"{profit:+.2f} USC")
+        seen.pop(str(ticket), None)
+        seen.pop(ticket, None)
+    store.data["martingale_level"] = level
+    for position in book:
+        seen[str(int(position["ticket"]))] = {
+            "side": position["side"], "open": position["open"],
+        }
+    store.data["pip_tickets"] = seen
+
+
 def run_pip_cycle(policy: Policy, store: Store, armed: bool,
                   snap: dict[str, Any], info: Any, tick: Any) -> None:
     """The operator's pip scalper on its own book, and nothing else changes."""
     balance = float(snap.get("balance") or 0.0)
     store.data["equity"] = float(snap.get("equity") or 0.0)
+    book = open_book(policy)
+    record_pip_closes(policy, store, book)
     book = open_book(policy)
     reasons = Guard.evaluate(policy, store, info, tick, float(snap.get("equity") or 0.0))
     pip_trail(policy, info, tick)
