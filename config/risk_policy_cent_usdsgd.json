@@ -32,7 +32,7 @@
     "rsi_sell_max": 40.0
   },
   "guards": {
-    "max_spread_points": 20,
+    "max_spread_points": 180,
     "hard_stop_points": { "min": 120, "max": 120 },
     "take_profit_points": { "min": 150, "max": 150 },
     "basket_target_pips": 20.0,
