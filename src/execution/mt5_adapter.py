@@ -181,6 +181,12 @@ class Policy:
         return float(self.raw.get("guards", {}).get("trailing_distance_points", 100))
 
     @property
+    def daily_loss_cap_pct(self) -> float:
+        """A cap written as a share of the day's opening equity, so 5% stays 5%
+        as the balance moves; 0 falls back to the fixed USC number."""
+        return float(self.raw.get("guards", {}).get("daily_loss_cap_pct", 0) or 0)
+
+    @property
     def daily_loss_cap(self) -> float:
         return float(self.raw.get("guards", {}).get("daily_loss_cap_usc", 160))
 
@@ -532,7 +538,13 @@ class Guard:
         if int(store.data.get("trades_today", 0)) >= policy.max_trades_per_day:
             reasons.append("DAILY_TRADE_LIMIT")
         loss_today = float(store.data.get("day_start_equity", equity)) - float(equity)
-        if loss_today >= policy.daily_loss_cap:
+        # the 5% style cap is a share of the day's opening equity, so it stays
+        # 5% as the balance moves; a policy with only the USC number uses it
+        cap = policy.daily_loss_cap
+        if policy.daily_loss_cap_pct > 0:
+            cap = (float(store.data.get("day_start_equity") or equity)
+                   * policy.daily_loss_cap_pct / 100.0)
+        if loss_today >= cap:
             store.data["halted"] = "DAILY_LOSS_CAP"
             reasons.append("DAILY_LOSS_CAP")
         last_loss = float(store.data.get("last_loss_at", 0) or 0)
@@ -1463,7 +1475,11 @@ def run_grid_cycle(policy: Policy, store: Store, armed: bool,
     spread_ok = spread <= policy.max_spread_points
     dd_cooling = now < float(store.data.get("dd_cooldown_until") or 0)
     loss_today = float(store.data.get("day_start_equity", equity) or 0) - equity
-    daily_broken = loss_today >= policy.daily_loss_cap
+    daily_cap = policy.daily_loss_cap
+    if policy.daily_loss_cap_pct > 0:
+        daily_cap = (float(store.data.get("day_start_equity") or equity)
+                     * policy.daily_loss_cap_pct / 100.0)
+    daily_broken = loss_today >= daily_cap
     max_dd = float(policy.raw.get("guards", {}).get("max_drawdown_pct", 20))
     peak_equity = float(store.data.get("peak_equity") or 0)
     dd_now = (peak_equity - equity) / peak_equity * 100.0 if peak_equity > 0 else 0.0

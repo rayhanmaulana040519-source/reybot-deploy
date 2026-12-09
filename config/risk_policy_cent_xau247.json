@@ -38,6 +38,7 @@
     "trail_pips": 4.0,
     "martingale": true,
     "martingale_max_level": 2,
+    "daily_loss_cap_pct": 5.0,
     "daily_loss_cap_usc": 20.3,
     "max_trades_per_day": 20,
     "fail_closed_on_stale_tick_seconds": 15
