@@ -2098,6 +2098,14 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
 
 
 def main() -> int:
+    # a fatal signal must print a Python stack into stderr (the run script sends
+    # stderr to mt5-crash.log), so an exit with no traceback becomes explainable
+    try:
+        import faulthandler
+
+        faulthandler.enable()
+    except Exception:
+        pass
     books = build_books()
     armed = os.environ.get("MT5_LIVE_ARMED", "").strip().lower() == "true"
     for policy, store, _ in books:

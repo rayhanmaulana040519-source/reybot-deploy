@@ -58,7 +58,14 @@ if (-not (Test-Path $policy)) { Copy-Item (Join-Path $share 'risk_policy_cent_xa
 $python = 'C:\Program Files\Python311\python.exe'
 if (-not (Test-Path $python)) { $python = 'python' }
 
+# Every unexplained exit code 1 seen on 2026-12-09 (six times) left nothing in the
+# log: the adapter's own log holds stdout, so a crash that prints only to stderr
+# was invisible. stderr now goes to its own file, and faulthandler dumps a Python
+# stack on a fatal signal, so the next exit explains itself.
+$crash = Join-Path $root 'mt5-crash.log'
+
 ("{0} adapter start" -f (Get-Date).ToString('s')) | Add-Content -Path $log
-& $python (Join-Path $root 'mt5_adapter.py') 2>&1 |
+& $python -X faulthandler -u (Join-Path $root 'mt5_adapter.py') 2>> $crash |
   ForEach-Object { $_ | Tee-Object -FilePath $log -Append }
-("{0} adapter exit {1}" -f (Get-Date).ToString('s'), $LASTEXITCODE) | Add-Content -Path $log
+("{0} adapter exit {1}" -f (Get-Date).ToString('s'), $LASTEXITCODE) |
+  Add-Content -Path $log
