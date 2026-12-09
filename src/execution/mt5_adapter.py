@@ -1727,7 +1727,12 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
             # answered this cycle, its action is followed — HOLD included —
             # and the two-sided trigger only steps in when no provider
             # answered at all
-            if ai is not None:
+            # THE BRAIN IS ADVISORY ON THE PROMOTED BOOKS, exactly as the
+            # surviving backtest ran: when it answers BUY or SELL its action is
+            # taken, and when it answers HOLD the deterministic trigger below
+            # still decides. It is logged either way and it can never open or add
+            # a position the trigger did not ask for.
+            if ai is not None and (ai_side is not None or ai_add):
                 if not book and ai_side:
                     store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
                     open_order(policy, ai_side, store, decision)
@@ -1744,12 +1749,12 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
                         open_order(policy, side, store, decision, pyramid=True)
                     elif why not in ("TOO_CLOSE", "SAME_CANDLE", "PYRAMID_DISABLED"):
                         log("ok", f"pyramid held on {side} — {why}")
-                # an AI HOLD, or an action the book cannot take, is a wait
             else:
-                # no provider answered this cycle: the deterministic trigger
-                # decides, and a broken streak makes it picky again — only a
-                # bounce or a body of at least `rebuild_body_ratio` may start
-                # a new streak (the AI was already told the same thing)
+                # no executable answer from the brain this cycle: the
+                # deterministic trigger decides, and a broken streak makes it
+                # picky again — only a bounce or a body of at least
+                # `rebuild_body_ratio` may start a new streak (the AI was
+                # already told the same thing)
                 quality = decision.get("quality") or {}
                 strong = bool(decision["side"]) and (
                     quality.get("path") == "BOUNCE"

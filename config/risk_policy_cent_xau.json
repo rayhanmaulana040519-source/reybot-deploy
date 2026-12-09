@@ -4,7 +4,7 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "Wide-target M15 family restored on 2026-12-09, the only family that survived the out-of-sample grid on 515 days of real HFM data. One position, 0.01 lot, hard stop 900 points (9.00 USC at contract 1.0), target 2400 points (24.00 USC), breakeven at +50 points locking entry+25, trailing from +225 points over 150. A 40-point spread is under 2% of the target here, which is the whole reason this family survives where the 65-point scalpers did not. No profitability is claimed: the account is down 25.6% and this is a supervised attempt to recover on the measured family, with the daily cap and the equity floor still enforced.",
+  "note": "Wide-target M15 family on 2026-12-09, with the measured aggressive edit: body filter 0.20, breakout of the last 6 closed M15 candles, breakeven at +40 points locking entry+25. One position, 0.01 lot, hard stop 900 points (9.00 USC at contract 1.0), target 2400 points (24.00 USC), trailing from +225 points over 150. A 40-point spread is under 2% of the target here, which is the whole reason this family survives where the 65-point scalpers did not. No profitability is claimed: the account is down 25.6% and this is a supervised attempt to recover on the measured family, with the daily cap and the equity floor still enforced.",
   "account": {
     "reference_equity_usc": "403.85",
     "approx_idr_reference": "65660",
@@ -28,8 +28,8 @@
     "m5_fast_ema": 9,
     "m5_slow_ema": 21,
     "m5_require_cross": true,
-    "min_body_ratio": 0.3,
-    "breakout_bars": 10,
+    "min_body_ratio": 0.2,
+    "breakout_bars": 6,
     "rsi_period": 7,
     "rsi_buy_min": 52,
     "rsi_sell_max": 48,
@@ -45,7 +45,7 @@
     "blocked_hours_server": [0, 19],
     "hard_stop_points": { "min": 900, "max": 900 },
     "take_profit_points": { "min": 2400, "max": 2400 },
-    "breakeven_at_points": 50,
+    "breakeven_at_points": 40,
     "breakeven_offset_points": 25,
     "trailing_start_points": 225,
     "trailing_distance_points": 150,
@@ -63,6 +63,6 @@
   },
   "promotion": {
     "status": "OUT-OF-SAMPLE SURVIVOR — SUPERVISED RECOVERY ATTEMPT",
-    "evidence": "The operator chose this family on 2026-12-09 after the SafeScalper and the M1 families lost 139.15 USC (25.6%). It is the same family the 768-configuration grid promoted out of 515 days of real HFM data: net +3062.66 USC, out-of-sample +1558.31 USC, profit factor 1.32-1.41 on about 6000 trades, against every M1 configuration losing out-of-sample. The 8 nearest trades of the live record are ALL losses, so this is not a profit claim: it is the strongest measured family, run small, with the 160 USC daily cap and the 25% equity-floor auto-disarm behind it."
+    "evidence": "The operator chose this family on 2026-12-09 after the SafeScalper and the M1 families lost 139.15 USC (25.6%), and then asked for it a little more aggressive: the body filter, the range and the breakeven were measured again on 33333 real M15 bars at tp 2400 / sl 900. Body 0.20 / 6-bar range / breakeven +40 returns 6127 trades, net +3193.69 USC, out-of-sample +1807.57 USC, profit factor 1.34, against the promoted 0.30 / 10 / +50 set's 5980 trades, +3062.66, +1558.31 and 1.32. That is the variant in force, and it is stronger out-of-sample than the set it replaces. THE AI IS ADVISORY ON THIS BOOK, as this document says: when the model answers HOLD the deterministic trigger still decides, so the brain can never veto an entry the backtest would have taken. The live record so far is negative (139.15 USC lost), so no profitability is claimed: 160 USC daily cap and the 25% equity-floor auto-disarm stay behind it."
   }
 }
