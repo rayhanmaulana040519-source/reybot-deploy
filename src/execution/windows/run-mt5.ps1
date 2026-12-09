@@ -22,14 +22,14 @@ $share = '\\host.lan\Data'
 
 $env:REYBOT_STATE_DIR = $share
 $env:PYTHONUTF8 = '1'
-$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau247.json'
+$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
 $env:MT5_LIVE_ARMED = 'false'
 
-# ONE book only, as the operator asked on 2026-12-09: the pip scalper on the
-# 24/7 gold symbol. The promoted M15 gold book and the EUR gold book are off —
-# their policy files and state files stay in place, so turning one back on is a
-# line in this list and not a re-deploy of the terminal.
-$env:MT5_BOOKS = '[{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false}]'
+# three books on the one terminal, exactly as the operator wants them: the
+# promoted M15 gold book, the pip scalper on the 24/7 gold symbol, and the EUR
+# gold book, each with its own policy, state file and magic number. Nothing is
+# switched off here; the brain and the history-dump duty ride on the first book.
+$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":false}]'
 
 if (-not (Test-Path $share)) {
   & net use $share /persistent:yes 2>&1 | Out-Null
