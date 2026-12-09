@@ -300,6 +300,12 @@ class Policy:
         return None if raw is None else bool(raw)
 
     @property
+    def blocked_hours_server(self) -> list[int]:
+        """Server hours where entries are refused — measured from the 515-day
+        replay as the hours that consistently lose (00:00 rollover, 19:00)."""
+        return [int(h) for h in self.raw.get("guards", {}).get("blocked_hours_server", [])]
+
+    @property
     def equity_floor_pct(self) -> float:
         """The account-level circuit breaker: when equity falls this far below
         its peak since funding, the book disarms itself and asks for help."""
@@ -1536,6 +1542,14 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
             # breakeven-only management: the scalper policy disables trailing
             # and the time stop, so manage_open here is the BE snap alone
             manage_open(policy, store)
+            entry_hour = int((float(getattr(tick, "time", 0) or 0)) % 86400) // 3600
+            if entry_hour in policy.blocked_hours_server:
+                if store.data.get("logged_hold") != "BLOCKED_HOUR":
+                    store.data["logged_hold"] = "BLOCKED_HOUR"
+                    log("wa", f"entries held — server hour {entry_hour:02d}:00 is on the "
+                              f"measured no-trade list (515-day replay)")
+                store.save()
+                return
             if armed:
                 scalper_entry(policy, store, tick, armed)
             store.save()

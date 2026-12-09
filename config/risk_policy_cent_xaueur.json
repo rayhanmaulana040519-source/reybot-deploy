@@ -36,6 +36,7 @@
   },
   "guards": {
     "max_spread_points": 92,
+    "blocked_hours_server": [0, 19],
     "hard_stop_points": { "min": 110, "max": 110 },
     "take_profit_points": { "min": 65, "max": 65 },
     "breakeven_at_points": 35,
