@@ -1,0 +1,56 @@
+{
+  "policy_id": "reybot-cent-usdsgd-v1",
+  "mode": "LIVE",
+  "venue": "MT5_HFM_CENT",
+  "symbol": "USDSGD",
+  "account_currency": "USC",
+  "note": "BOOK 4 - the operator's USDSGD pip scalper on the same terminal: 1 pip on a 5-digit quote is 10 points, so the target is 20 pips (200 points), the stop 15 pips (150 points), the trailing starts at +10 pips and steps 6, the basket target is 25 pips and the daily cap is 5% of the balance. IT IS NOT A GOLD BOOK AND IT IS NOT A MEASURED WINNER: the twelve-symbol sweep of 2026-12-09 replayed the FX pairs on real bars and every one of them lost out-of-sample (profit factor 0.2-0.7), so this pair is deployed on the operator's order and not on evidence. The profit currency is SGD, not the account currency, so the lot is sized through an explicit SGD-to-USC conversion rather than assumed.",
+  "account": {
+    "reference_equity_usc": "394.27",
+    "max_open_positions": 3,
+    "max_total_lots": "0.08",
+    "allow_layering": false
+  },
+  "position": {
+    "fixed_lots": "0.01",
+    "max_lots": "0.08",
+    "use_money_management": true,
+    "risk_percent": 1.2,
+    "magic": 20261210,
+    "deviation_points": 30,
+    "profit_to_account": 74.6
+  },
+  "strategy": {
+    "mode": "PIP_SCALPER",
+    "entry_timeframe": "15m",
+    "take_profit_pips": 20.0,
+    "stop_loss_pips": 15.0,
+    "ma_period": 20,
+    "sideways_points": 4.0,
+    "rsi_period": 14,
+    "rsi_buy_min": 55.0,
+    "rsi_sell_max": 45.0
+  },
+  "guards": {
+    "max_spread_points": 25,
+    "hard_stop_points": { "min": 150, "max": 150 },
+    "take_profit_points": { "min": 200, "max": 200 },
+    "basket_target_pips": 25.0,
+    "trail_start_pips": 10.0,
+    "trail_pips": 6.0,
+    "martingale": true,
+    "martingale_max_level": 2,
+    "daily_loss_cap_pct": 5.0,
+    "daily_loss_cap_usc": 19.7,
+    "max_trades_per_day": 20,
+    "fail_closed_on_stale_tick_seconds": 15
+  },
+  "fees": {
+    "note": "The measured USDSGD spread is 8-20 points (0.8-2.0 pips) on this server, so the 25-point guard is above the normal spread; no commission is assumed.",
+    "assumed_spread_points": 14
+  },
+  "promotion": {
+    "status": "OPERATOR'S FOURTH BOOK - UNMEASURED PAIR, COST AND CONVERSION STATED",
+    "evidence": "Deployed on the operator's order on 2026-12-09 with his own numbers: MA20 break with RSI14 55/45 on M15, a 20-pip target, a 15-pip stop, a 25-point spread guard, three positions at most, a 25-pip basket target, trailing from +10 pips at 6, and a 5% daily cap. THE TWO HONEST LIMITS: (1) the twelve-symbol sweep of this date measured every FX pair, USDSGD's class included, as NEGATIVE out-of-sample (profit factor 0.2-0.7), so this is an operator decision and not a measured edge; (2) the profit is quoted in SGD, so the lot sizing converts through profit_to_account 74.6 (one SGD is about 74.6 USC at 1.34 USD per SGD) instead of pretending the quote is the account currency. The equity floor and the daily cap stay behind it and no profitability is claimed."
+  }
+}

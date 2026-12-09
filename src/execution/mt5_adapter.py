@@ -401,6 +401,19 @@ class Policy:
     def martingale_max_level(self) -> int:
         return int(self.raw.get("guards", {}).get("martingale_max_level", 2))
 
+    @property
+    def profit_to_account(self) -> float:
+        """Account units per one unit of the profit currency, when they differ:
+        a USD-quoted pair on a USC account needs 100, USDSGD about 74.6. 0 keeps
+        the account currency's own 100/1 rule."""
+        return float(self.raw.get("position", {}).get("profit_to_account", 0) or 0)
+
+    @property
+    def basket_target_pips(self) -> float:
+        """The whole pip book banks when its summed profit reaches this many
+        pips; 0 leaves the per-position target alone."""
+        return float(self.raw.get("guards", {}).get("basket_target_pips", 0) or 0)
+
 
 def load_policy(path: str | None = None, expected_symbol: str | None = None) -> Policy:
     target = path or POLICY_PATH
@@ -409,7 +422,8 @@ def load_policy(path: str | None = None, expected_symbol: str | None = None) -> 
         raw = json.loads(Path(target).read_text(encoding="utf-8"))
     except Exception as exc:
         raise SystemExit(f"MT5 POLICY UNREADABLE — {exc}")
-    if not str(raw.get("policy_id", "")).startswith("reybot-cent-xau"):
+    if not str(raw.get("policy_id", "")).startswith(("reybot-cent-xau",
+                                                      "reybot-cent-usdsgd")):
         raise SystemExit("MT5 POLICY ID MISMATCH")
     if raw.get("symbol") != symbol:
         raise SystemExit("MT5 POLICY SYMBOL MISMATCH")
@@ -803,6 +817,8 @@ def pip_lot(policy: Policy, store: Store, info: Any, balance: float) -> tuple[fl
     the money management is off), then the martingale step, never past level 2."""
     account = MT5.account_info()
     units = 100.0 if account is not None and str(account.currency) == "USC" else 1.0
+    if policy.profit_to_account > 0:
+        units = policy.profit_to_account
     contract = float(getattr(info, "trade_contract_size", 1.0) or 1.0)
     loss_per_lot = policy.pip_sl_pips * pip_size_of(info) * contract * units
     lot = float(policy.lots)
@@ -911,6 +927,22 @@ def run_pip_cycle(policy: Policy, store: Store, armed: bool,
     book = open_book(policy)
     reasons = Guard.evaluate(policy, store, info, tick, float(snap.get("equity") or 0.0))
     pip_trail(policy, info, tick)
+    # the basket target banks the whole book, whatever the entry guards say: a
+    # book that reached its target is a win and is never held back by a spread
+    if policy.basket_target_pips > 0 and book:
+        point = float(info.point)
+        basket_profit = sum(float(p.profit) + float(p.swap)
+                            for p in MT5.positions_get(symbol=policy.symbol) or [])
+        target_usc = (policy.basket_target_pips * pip_size_of(info) / point
+                      * float(getattr(info, "trade_contract_size", 1.0) or 1.0)
+                      * (policy.profit_to_account or 100.0)
+                      * float(policy.lots))
+        if basket_profit >= target_usc:
+            log("ok", f"basket TP — {basket_profit:+.2f} USC of "
+                      f"{target_usc:.2f} · closing the whole book")
+            for position in MT5.positions_get(symbol=policy.symbol) or []:
+                close_position(policy, position, "BASKET_TP", store)
+            book = open_book(policy)
     decision = pip_signal(policy, info)
     store.data["decision"] = decision
     store.data["book_size"] = len(book)
