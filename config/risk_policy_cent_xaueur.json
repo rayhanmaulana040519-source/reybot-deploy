@@ -39,6 +39,8 @@
   },
   "guards": {
     "max_spread_points": 120,
+    "adaptive_spread_buffer_points": 18,
+    "spread_window_seconds": 1800,
     "hard_stop_points": { "min": 1540, "max": 1540 },
     "take_profit_points": { "min": 1848, "max": 1848 },
     "breakeven_at_points": 40,
@@ -57,6 +59,6 @@
   },
   "promotion": {
     "status": "SIBLING OF THE FOUR-RULE ROD - SUPERVISED, NO PROFIT CLAIM",
-    "evidence": "The same four rules as book one with this symbol's own stop and target. Its own sweep on this symbol produced the strongest profit factor of its family, and the wider spread is stated: a 90-point spread against an 1848-point target is still only 5% of the reward. The equity floor and the 160 USC daily cap stay behind it and no profitability is claimed."
+    "evidence": "The same four rules as book one with this symbol's own stop and target. Its own sweep on this symbol produced the strongest profit factor of its family, and the wider spread is stated: a 90-point spread against an 1848-point target is still only 5% of the reward. THE SPREAD BUFFER IS 18 POINTS HERE, NOT 6: this symbol's measured spread is 62-92 points, so a 6-point buffer over the tightest half hour (62+6 = 68) refused every entry at the normal 72-82 spread. 62+18 = 80 lets it trade at its normal spread and still refuses the wide hours. The equity floor and the 160 USC daily cap stay behind it and no profitability is claimed."
   }
 }
