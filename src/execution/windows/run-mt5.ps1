@@ -25,12 +25,11 @@ $env:PYTHONUTF8 = '1'
 $env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
 $env:MT5_LIVE_ARMED = 'false'
 
-# four books on the one terminal, exactly as the operator asks: the promoted
-# M15 gold book, the pip scalper on the 24/7 gold symbol, the EUR gold book,
-# and the USDSGD pip book, each with its own policy, state file and magic
-# number. Nothing is switched off here; the brain and the history-dump duty ride
-# on the first book.
-$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":false},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":false},{"symbol":"USDSGDc","policy":"C:\\REYBOT\\risk_policy_cent_usdsgd.json","state":"mt5-state-usdsgd.json","brain":false}]'
+# four books on the one terminal, exactly as the operator asks: every book now
+# runs book one's four rules on its own symbol, with its own policy, state file
+# and magic, and every one of them carries the brain — on the operator's order
+# of 2026-12-09 the AI sizes each entry, so all four need to be asked
+$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":true},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":true},{"symbol":"USDSGDc","policy":"C:\\REYBOT\\risk_policy_cent_usdsgd.json","state":"mt5-state-usdsgd.json","brain":true}]'
 
 if (-not (Test-Path $share)) {
   & net use $share /persistent:yes 2>&1 | Out-Null

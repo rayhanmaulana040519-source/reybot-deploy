@@ -114,6 +114,16 @@ def log(level: str, text: str) -> None:
     print(f"[MT5 {level.upper()}]{tag} {redact(text)}", flush=True)
 
 
+def unarmed_note(store: "Store") -> str:
+    """Why this book is not sending: the operator's arm switch, or the book's
+    own circuit breaker, which disarmed itself and waits for the operator.
+    Telling them apart is the difference between a switch and a latch."""
+    reason = str(store.data.get("disarm_reason") or "")
+    if reason:
+        return f"the book disarmed itself · {reason}"
+    return "MT5_LIVE_ARMED is not true"
+
+
 @dataclass
 class Policy:
     raw: dict[str, Any] = field(default_factory=dict)
@@ -139,6 +149,19 @@ class Policy:
     @property
     def max_total_lots(self) -> float:
         return float(self.raw.get("account", {}).get("max_total_lots", 0.10))
+
+    @property
+    def max_lots(self) -> float:
+        """The hard cap on one order, from this book's own position block: the
+        profit ladder sizes up to it, and nothing ever passes it."""
+        return float(self.raw.get("position", {}).get("max_lots", 0.01))
+
+    @property
+    def conviction_confidence(self) -> float:
+        """How sure the brain must be before an entry goes out at the full cap
+        instead of the base lot: at or above this, one order at the cap; below
+        it, the base lot and nothing in between."""
+        return float(self.raw.get("guards", {}).get("conviction_confidence", 70))
 
     @property
     def max_spread_points(self) -> float:
@@ -207,6 +230,30 @@ class Policy:
         """The early cut-loss: an opposite engulfing M1 candle takes the minus
         and thin part of the book out before the hard stop."""
         return bool(self.raw.get("strategy", {}).get("candle_flip_exit", True))
+
+    @property
+    def momentum_entry(self) -> bool:
+        """The operator's aggressive entry: when the four rules have no side,
+        the last closed candle's own direction is taken instead of waiting for
+        a breakout that may never come."""
+        return bool(self.raw.get("strategy", {}).get("momentum_entry", False))
+
+    @property
+    def momentum_body_ratio(self) -> float:
+        """How much of the last closed candle must be body before its direction
+        is treated as a signal rather than noise."""
+        return float(self.raw.get("strategy", {}).get("momentum_body_ratio", 0.5))
+
+    @property
+    def reverse_exit(self) -> bool:
+        """The operator's quick exit: a decisive candle against the book takes
+        the trade out at once, profit or not, instead of waiting."""
+        return bool(self.raw.get("strategy", {}).get("reverse_exit", False))
+
+    @property
+    def reverse_exit_body_ratio(self) -> float:
+        """How much of that candle must be body before it closes the book."""
+        return float(self.raw.get("strategy", {}).get("reverse_exit_body_ratio", 0.5))
 
     @property
     def candle_flip_max_profit_usc(self) -> float:
@@ -414,6 +461,29 @@ class Policy:
         pips; 0 leaves the per-position target alone."""
         return float(self.raw.get("guards", {}).get("basket_target_pips", 0) or 0)
 
+    @property
+    def tight_trail_start(self) -> float:
+        """The operator's tight trail: profit in points before it arms, and 0
+        switches it off so the book keeps the wider trail its mode defines."""
+        return float(self.raw.get("guards", {}).get("tight_trail_start_points", 0) or 0)
+
+    @property
+    def tight_trail_distance(self) -> float:
+        """How far behind the price the tight trail keeps the stop, in points."""
+        return float(self.raw.get("guards", {}).get("tight_trail_distance_points", 0) or 0)
+
+    @property
+    def tight_trail_step(self) -> float:
+        """The smallest move that is worth sending, in points."""
+        return float(self.raw.get("guards", {}).get("tight_trail_step_points", 0) or 0)
+
+    @property
+    def pip_trend_mode(self) -> bool:
+        """A trend that already crossed the MA20 is joined on the next closed
+        candle, instead of the book waiting for a fresh cross that a strong
+        trend never makes. Off unless the policy asks for it."""
+        return bool(self.raw.get("strategy", {}).get("trend_continuation", False))
+
 
 def load_policy(path: str | None = None, expected_symbol: str | None = None) -> Policy:
     target = path or POLICY_PATH
@@ -437,10 +507,15 @@ def load_policy(path: str | None = None, expected_symbol: str | None = None) -> 
         return Policy(raw)
     if float(raw.get("account", {}).get("max_open_positions", 0)) > 10:
         raise SystemExit("MT5 POLICY MUST CAP TEN POSITIONS")
-    if float(raw.get("position", {}).get("max_lots", 0)) > 0.01:
-        raise SystemExit("MT5 POLICY MUST CAP 0.01 LOTS PER POSITION")
-    if float(raw.get("account", {}).get("max_total_lots", 0)) > 0.10:
-        raise SystemExit("MT5 POLICY MUST CAP 0.10 LOTS IN TOTAL")
+    # the operator's profit ladder sizes the next entry up to 0.04 after a run
+    # of winners, so 0.04 is the ceiling this check now guards; nothing above
+    # it is ever accepted, whatever a policy file says
+    if float(raw.get("position", {}).get("max_lots", 0)) > 0.04:
+        raise SystemExit("MT5 POLICY MUST CAP 0.04 LOTS PER POSITION")
+    # ten books can now hold ten positions at once, each sized up to 0.04, so
+    # the total is 0.40; nothing above that is ever accepted
+    if float(raw.get("account", {}).get("max_total_lots", 0)) > 0.40:
+        raise SystemExit("MT5 POLICY MUST CAP 0.40 LOTS IN TOTAL")
     return Policy(raw)
 
 
@@ -549,7 +624,11 @@ class Guard:
             reasons.append("SPREAD_TOO_WIDE")
         if len(MT5.positions_get(symbol=policy.symbol) or []) >= policy.max_positions:
             reasons.append("POSITION_LIMIT")
-        if int(store.data.get("trades_today", 0)) >= policy.max_trades_per_day:
+        # a zero turns that daily limit off, on the operator's order: the book
+        # then keeps running all day, and the spread guard, the position cap and
+        # the equity floor are what stand behind it
+        daily_trades = policy.max_trades_per_day
+        if daily_trades > 0 and int(store.data.get("trades_today", 0)) >= daily_trades:
             reasons.append("DAILY_TRADE_LIMIT")
         loss_today = float(store.data.get("day_start_equity", equity)) - float(equity)
         # the 5% style cap is a share of the day's opening equity, so it stays
@@ -558,7 +637,7 @@ class Guard:
         if policy.daily_loss_cap_pct > 0:
             cap = (float(store.data.get("day_start_equity") or equity)
                    * policy.daily_loss_cap_pct / 100.0)
-        if loss_today >= cap:
+        if cap > 0 and loss_today >= cap:
             store.data["halted"] = "DAILY_LOSS_CAP"
             reasons.append("DAILY_LOSS_CAP")
         last_loss = float(store.data.get("last_loss_at", 0) or 0)
@@ -799,6 +878,7 @@ def pip_signal(policy: Policy, info: Any) -> dict[str, Any]:
         "ma_slope_points": round(slope_points, 1),
         "rsi": round(rsi_now, 1),
         "close": closes[-2],
+        "bar_time": int(rates[-2]["time"]),
     }
     # a flat average is the sideways market: no side, no order
     if abs(slope_points) < policy.sideways_points:
@@ -809,6 +889,16 @@ def pip_signal(policy: Policy, info: Any) -> dict[str, Any]:
         return {"side": "BUY", "reason": "MA20_BREAK_UP", "quality": quality}
     if close_now < ma_now and close_prev >= ma_prev and rsi_now <= policy.pip_rsi_sell_max:
         return {"side": "SELL", "reason": "MA20_BREAK_DOWN", "quality": quality}
+    # the continuation side of the same rule, switched on by
+    # "trend_continuation" in the policy: a trend that already crossed is
+    # joined on the next closed candle instead of watched until it crosses back.
+    # The cycle runs every few seconds, so the entry itself is gated to one per
+    # closed candle and to a flat book in run_pip_cycle.
+    if policy.pip_trend_mode:
+        if close_now > ma_now and slope_points > 0 and rsi_now >= policy.pip_rsi_buy_min:
+            return {"side": "BUY", "reason": "MA20_TREND", "quality": quality}
+        if close_now < ma_now and slope_points < 0 and rsi_now <= policy.pip_rsi_sell_max:
+            return {"side": "SELL", "reason": "MA20_TREND", "quality": quality}
     return {"side": None, "reason": "NO_SIGNAL", "quality": quality}
 
 
@@ -873,6 +963,68 @@ def pip_trail(policy: Policy, info: Any, tick: Any) -> None:
             log("wa", f"trail refused on {position.ticket} — {getattr(res, 'retcode', 'none')}")
 
 
+def tight_trail(policy: Policy, store: Store, info: Any, tick: Any) -> None:
+    """The operator's tight trail, glued to the trade instead of the mode: from
+    fifteen points of profit the stop follows the price and stays fifteen points
+    behind it, moving again on every point, so a small move is banked instead of
+    given back. It never sits inside what the broker accepts — the distance
+    grows past the spread plus the symbol's own stop level plus two points — and
+    it only ever moves this book's own positions, by its magic."""
+    start_points = policy.tight_trail_start
+    distance_points = policy.tight_trail_distance
+    if start_points <= 0 or distance_points <= 0 or info is None or tick is None:
+        return
+    point = float(info.point) or 0.01
+    digits = int(info.digits)
+    stops_level = float(getattr(info, "trade_stops_level", 0) or 0)
+    spread_points = (float(tick.ask) - float(tick.bid)) / point
+    # the broker refused a 38-point stop on the gold books with 10016 (its stop
+    # level reads 0 but it enforces more), so the distance starts from what the
+    # previous attempt taught and widens until the server accepts it
+    learned = float(store.data.get("tight_trail_min_points") or 0)
+    distance_points = max(distance_points, spread_points + stops_level + 2.0, learned)
+    start = start_points * point
+    step = max(policy.tight_trail_step, 0.0) * point
+    for position in MT5.positions_get(symbol=policy.symbol) or []:
+        if int(getattr(position, "magic", 0) or 0) != policy.magic:
+            continue
+        is_buy = position.type == 0
+        price = float(tick.bid if is_buy else tick.ask)
+        gain_points = ((price - position.price_open) if is_buy
+                       else (position.price_open - price)) / point
+        if gain_points < start:
+            continue
+        current = float(position.sl)
+        try_points = distance_points
+        for _ in range(6):
+            candidate = (price - try_points * point) if is_buy else (price + try_points * point)
+            closer = candidate > current if is_buy else (current == 0 or candidate < current)
+            beyond = candidate < price if is_buy else candidate > price
+            moved = step <= 0 or current == 0 or abs(candidate - current) >= step
+            if not (closer and beyond and moved):
+                break
+            req = {
+                "action": MT5.TRADE_ACTION_SLTP,
+                "symbol": policy.symbol,
+                "position": int(position.ticket),
+                "sl": round(candidate, digits),
+                "tp": float(position.tp),
+                "magic": policy.magic,
+            }
+            res = MT5.order_send(req)
+            if res is not None and res.retcode == MT5.TRADE_RETCODE_DONE:
+                # remember what the server accepted, so the next cycle starts
+                # from there instead of learning it again
+                store.data["tight_trail_min_points"] = round(try_points, 1)
+                break
+            # 10016 means the stop sits inside what the broker accepts, so it
+            # is widened and sent again rather than given up on
+            if getattr(res, "retcode", 0) != 10016:
+                log("wa", f"tight trail refused on {position.ticket} — {getattr(res, 'retcode', 'none')}")
+                break
+            try_points *= 2.0
+
+
 def record_pip_closes(policy: Policy, store: Store, book: list[dict[str, Any]]) -> None:
     """A stop or a target closes a position on the server, so this notices the
     ticket has gone and sets the martingale level from what the deal made: one
@@ -925,6 +1077,10 @@ def record_pip_closes(policy: Policy, store: Store, book: list[dict[str, Any]]) 
 def run_pip_cycle(policy: Policy, store: Store, armed: bool,
                   snap: dict[str, Any], info: Any, tick: Any) -> None:
     """The operator's pip scalper on its own book, and nothing else changes."""
+    global LOG_TAG
+    # the tag is what every line of this book is filed under: left on the last
+    # candle book's symbol, the log showed the 24/7 gold book as XAUSDc
+    LOG_TAG = policy.symbol
     balance = float(snap.get("balance") or 0.0)
     store.data["equity"] = float(snap.get("equity") or 0.0)
     book = open_book(policy)
@@ -942,7 +1098,14 @@ def run_pip_cycle(policy: Policy, store: Store, armed: bool,
         store.save()
         return
     reasons = Guard.evaluate(policy, store, info, tick, float(snap.get("equity") or 0.0))
+    # the pip book reports its guard reasons like every other book, so the
+    # terminal never shows yesterday's label: only the NO_TICK branch below
+    # ever wrote this field, which left "NO_TICK" on a book that had ticks
+    store.data["last_error"] = ",".join(reasons)
     pip_trail(policy, info, tick)
+    # the tight trail rides on top of the pip trail: it always sits closer, so
+    # whatever the wider one set stays where it was and this one pulls it in
+    tight_trail(policy, store, info, tick)
     # the basket target banks the whole book, whatever the entry guards say: a
     # book that reached its target is a win and is never held back by a spread
     if policy.basket_target_pips > 0 and book:
@@ -971,8 +1134,10 @@ def run_pip_cycle(policy: Policy, store: Store, armed: bool,
                   f"rsi {quality.get('rsi', 0):.0f} · {len(book)}/{policy.max_positions} in book · "
                   f"martingale level {int(store.data.get('martingale_level') or 0)}")
     if not armed:
-        if decision["side"]:
-            log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
+        note = unarmed_note(store)
+        if decision["side"] and store.data.get("logged_hold") != note:
+            store.data["logged_hold"] = note
+            log("wa", f"signal {decision['side']} held — {note}")
         return
     if reasons:
         if store.data.get("logged_hold") != ",".join(reasons):
@@ -988,6 +1153,14 @@ def run_pip_cycle(policy: Policy, store: Store, armed: bool,
             log("wa", f"entries held — {len(book)} of {policy.max_positions} positions open")
         return
     store.data["logged_book"] = ""
+    # a continuation entry is one per closed candle and only into a flat book:
+    # the cycle runs every few seconds, so without this gate the same trend
+    # would fill the whole position cap in half a minute
+    if decision.get("reason") == "MA20_TREND":
+        bar_time = float((decision.get("quality") or {}).get("bar_time") or 0)
+        if book or not bar_time or float(store.data.get("last_trend_bar") or 0) == bar_time:
+            return
+        store.data["last_trend_bar"] = bar_time
     lot, why = pip_lot(policy, store, info, balance)
     if lot <= 0:
         if store.data.get("logged_book") != why:
@@ -996,6 +1169,57 @@ def run_pip_cycle(policy: Policy, store: Store, armed: bool,
         return
     open_order(policy, decision["side"], store, decision,
                lot_override=lot, reason_line=why)
+
+
+def momentum_fallback(policy: Policy, rows: Any, decision: dict[str, Any]) -> dict[str, Any]:
+    """The operator's aggressive answer to a flat read: when the four rules find
+    no side, the last closed candle's own direction is taken — a red candle sells
+    and a green one buys — as long as its body is a real part of its range. The
+    brain may still size it up or down, but the candle is what decides, because
+    waiting for a breakout that never comes is the uncertainty he refuses."""
+    if decision.get("side") or not policy.momentum_entry:
+        return decision
+    if rows is None or len(rows) < 3:
+        return decision
+    m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 5)
+    if m5 is None or len(m5) < 3:
+        return decision
+    last = m5[-2]
+    prior = m5[-3]
+    span = float(last["high"]) - float(last["low"])
+    if span <= 0:
+        return decision
+    body = float(last["close"]) - float(last["open"])
+    body_ratio = abs(body) / span
+    if body_ratio < policy.momentum_body_ratio:
+        return decision
+    # a prediction, not a reflex: one candle alone is noise, so its direction
+    # is followed only when the candle before it agrees, or when this one is a
+    # decisive body that swallowed the range on its own
+    prior_body = float(prior["close"]) - float(prior["open"])
+    if body * prior_body <= 0 and body_ratio < 0.60:
+        return decision
+    side = "BUY" if body > 0 else "SELL"
+    # do not chase the tail of a move: a sell printed at the bottom of the last
+    # fifteen M1 candles is the bounce's fuel, and a buy at their top is the
+    # same mistake. The book waits for a pullback instead of buying the high.
+    m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 16)
+    if m1 is None or len(m1) < 15:
+        return decision
+    window = list(m1[-15:])
+    high = max(float(row["high"]) for row in window)
+    low = min(float(row["low"]) for row in window)
+    close_now = float(window[-1]["close"])
+    if high - low <= 0:
+        return decision
+    where = (close_now - low) / (high - low)
+    if side == "SELL" and where < 0.20:
+        return decision
+    if side == "BUY" and where > 0.80:
+        return decision
+    quality = dict(decision.get("quality") or {})
+    quality.update({"path": "CANDLE_FOLLOW", "body_ratio": round(body_ratio, 2)})
+    return {"side": side, "reason": "CANDLE_FOLLOW", "quality": quality}
 
 
 def candle_decision(policy: Policy) -> dict[str, Any]:
@@ -1019,8 +1243,8 @@ def candle_decision(policy: Policy) -> dict[str, Any]:
             chunk = closed[forming_start:]
             buckets.append({"open": chunk[0]["open"], "high": max(c["high"] for c in chunk),
                             "low": min(c["low"] for c in chunk), "close": chunk[-1]["close"]})
-        return predict(list(rows[-46:]), buckets, float(info.point),
-                       policy.strategy_cfg, policy.pyramid_cfg)
+        return momentum_fallback(policy, rows, predict(list(rows[-46:]), buckets, float(info.point),
+                                                        policy.strategy_cfg, policy.pyramid_cfg))
     m1 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M1, 0, 50)
     m5 = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 40)
     info = MT5.symbol_info(policy.symbol)
@@ -1190,6 +1414,21 @@ def position_protected(row: dict[str, Any], policy: Policy, point: float) -> boo
     opened = float(row.get("open") or 0)
     offset = policy.breakeven_offset * point
     return sl >= opened + offset if row["side"] == "BUY" else sl <= opened - offset
+
+
+def conviction_lot(policy: Policy, side: str, ai: dict[str, Any] | None) -> float:
+    """The operator's size rule: when the brain is strongly on the side of this
+    entry the order goes out at the book's cap at once - not stepped up after
+    wins - and when the brain is unsure, absent or against it, at the base lot.
+    Nothing above the policy's own cap is ever sent."""
+    base = float(policy.lots) or 0.01
+    cap = min(float(policy.max_lots) or base, float(policy.max_total_lots) or base)
+    if ai:
+        action = str(ai.get("action") or "")
+        confidence = float(ai.get("confidence") or 0)
+        if action == side and confidence >= policy.conviction_confidence:
+            return round(min(cap, 0.04), 2)
+    return round(min(base, cap), 2)
 
 
 def note_close_result(policy: Policy, store: Store, profit: float) -> None:
@@ -1596,7 +1835,7 @@ def run_grid_cycle(policy: Policy, store: Store, armed: bool,
     if not armed:
         if store.data.get("logged_hold") != "UNARMED":
             store.data["logged_hold"] = "UNARMED"
-            log("wa", "grid orders held — MT5_LIVE_ARMED is not true")
+            log("wa", f"grid orders held — {unarmed_note(store)}")
         store.save()
         return
 
@@ -1862,7 +2101,10 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
         if equity_now > peak:
             store.data["peak_equity"] = round(equity_now, 2)
             peak = equity_now
-        if peak > 0 and not store.data.get("disarm_reason"):
+        # a zero percentage switches the floor off, on the operator's order:
+        # the book then keeps trading whatever the drawdown, which is the risk
+        # the operator accepted in words ("let it run out if it must")
+        if policy.equity_floor_pct > 0 and peak > 0 and not store.data.get("disarm_reason"):
             floor = peak * (1.0 - policy.equity_floor_pct / 100.0)
             if equity_now <= floor:
                 reason = (f"EQUITY_FLOOR — equity {equity_now:.2f} USC fell to "
@@ -1875,6 +2117,10 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
         armed = armed and not store.data.get("disarm_reason")
         if policy.armed_override is not None:
             armed = armed and policy.armed_override
+        # the state file is what the terminal shows, so it carries the arm
+        # state this cycle actually ran with: written at boot only, it kept
+        # saying ARMED for a book the floor had already disarmed
+        store.data["live_armed"] = armed
         if brain_enabled:
             maybe_dump_history(policy, store)
         info = MT5.symbol_info(policy.symbol)
@@ -1910,6 +2156,9 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
         # the open book is managed whatever the guard says: a breakeven
         # snap or a time stop that is due is due even with a wide spread
         manage_open(policy, store)
+        # and the tight trail rides on top of it, closer than the wide one, so
+        # a small move is banked instead of given back
+        tight_trail(policy, store, info, tick)
         # the previous cycle's snapshot tells which tickets the server
         # closed by itself (a stop or a target); every vanished position of
         # one side adds to that side's streak, and a streak of two steers
@@ -1983,6 +2232,24 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
         # the smart candle-flip exit: the last closed entry-timeframe
         # candle swallowing the one before it against the book's side
         # takes the minus and thin positions out early, before the stop
+        # the operator's quick exit: a decisive candle against the book takes the
+        # trade out at once — profit or not — instead of waiting for the stop
+        if armed and book and policy.reverse_exit:
+            reverse = MT5.copy_rates_from_pos(policy.symbol, MT5.TIMEFRAME_M5, 0, 3)
+            if reverse is not None and len(reverse) >= 2:
+                last = reverse[-2]
+                span = float(last["high"]) - float(last["low"])
+                body = float(last["close"]) - float(last["open"])
+                if span > 0 and abs(body) / span >= policy.reverse_exit_body_ratio:
+                    down = body < 0
+                    against = ((book[0]["side"] == "BUY" and down)
+                               or (book[0]["side"] == "SELL" and not down))
+                    if against:
+                        log("ok", f"candle reversed against the {book[0]['side']} book — "
+                                  f"closing it now instead of waiting")
+                        for position in MT5.positions_get(symbol=policy.symbol) or []:
+                            close_position(policy, position, "CANDLE_REVERSE", store)
+                        book = open_book(policy)
         if armed and book and policy.candle_flip_exit:
             flip_tf = policy.candle_decision_timeframe
             m1_flip = MT5.copy_rates_from_pos(policy.symbol, flip_tf, 0, 5)
@@ -2013,14 +2280,19 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
                 for position in MT5.positions_get(symbol=policy.symbol) or []:
                     close_position(policy, position, "BASKET_TP", store)
                 book = open_book(policy)
-            elif ai_action == "CLOSE_ALL" and ai_conf >= 60 and not passive_brain:
+            elif ai_action == "CLOSE_ALL" and ai_conf >= 60:
+                # the brain may close the book on every promoted book now, on
+                # the operator's order of 2026-12-09: it is the brain, not an
+                # advisor, so a confident close-all is carried out
                 log("ok", f"AI close-all — {ai.get('reason', '')}")
                 for position in MT5.positions_get(symbol=policy.symbol) or []:
                     close_position(policy, position, "AI_CLOSE_ALL", store)
                 book = open_book(policy)
         if not armed:
-            if decision["side"]:
-                log("wa", f"signal {decision['side']} held — MT5_LIVE_ARMED is not true")
+            note = unarmed_note(store)
+            if decision["side"] and store.data.get("logged_hold") != note:
+                store.data["logged_hold"] = note
+                log("wa", f"signal {decision['side']} held — {note}")
             store.save()
             return
         if reasons:
@@ -2091,7 +2363,8 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
             if ai is not None and (ai_side is not None or ai_add):
                 if not book and ai_side:
                     store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                    open_order(policy, ai_side, store, decision)
+                    open_order(policy, ai_side, store, decision,
+                               lot_override=conviction_lot(policy, ai_side, ai))
                 elif book and ai_add:
                     side = book[0]["side"]
                     allowed, why = can_pyramid(
@@ -2120,10 +2393,15 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
                         store.data["logged_book"] = "REBUILD"
                         log("wa", f"rebuild mode — streak broken · waiting for a bounce or a body "
                                   f">= {policy.rebuild_body_ratio:.2f}")
-                elif not book and decision["side"] \
+                elif decision["side"] and ai_side == decision["side"] \
+                        and (
+                        not book
+                        or (len(book) < policy.max_positions
+                            and book[0]["side"] == decision["side"])) \
                         and (not prefer or decision["side"] == prefer):
                     store.data["last_entry_candle"] = float(getattr(tick, "time", 0) or 0)
-                    open_order(policy, decision["side"], store, decision)
+                    open_order(policy, decision["side"], store, decision,
+                               lot_override=conviction_lot(policy, decision["side"], ai))
                 elif book and decision["side"] == book[0]["side"] \
                         and (not prefer or decision["side"] == prefer):
                     side = book[0]["side"]

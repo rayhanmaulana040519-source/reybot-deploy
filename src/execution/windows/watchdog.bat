@@ -8,7 +8,12 @@ REM until a manual start. This loops: if python.exe is not running it starts the
 REM adapter again, then waits thirty seconds and checks again.
 REM
 REM Start it once with schtasks /run /tn REYBOT_WATCHDOG, and it stays up.
+REM
+REM The label is the loop. Without it "goto :loop" answered "cannot find the
+REM batch label" and the script ended after one pass, so the task reported
+REM Last Result 1 and the adapter sat dead until someone started it by hand.
 
+:loop
 tasklist /fi "imagename eq python.exe" 2>nul | find /i "python.exe" >nul
 if errorlevel 1 (
   start "" /min powershell -ExecutionPolicy Bypass -NoProfile -File C:\REYBOT\run-mt5.ps1

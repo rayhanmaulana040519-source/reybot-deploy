@@ -30,6 +30,16 @@ input bool     InpUseTrailing        = true;   // Trailing stop on
 input double   InpTrailStartPips      = 8.0;    // Start trailing after (pips)
 input double   InpTrailPips           = 4.0;    // Trail distance (pips)
 
+// the tight trail the operator asked for: it arms far earlier than the pips
+// trail above and keeps the stop right behind the price, so a small move is
+// banked instead of given back. Both may stay on: this one always sits closer,
+// and the wider trail only ever moves a stop further out, never looser.
+input group "=== Tight trail ==="
+input bool     EnableTightTrail       = true;   // Trail tight behind the price
+input int      TrailStartPoints       = 15;     // Start trailing after (points)
+input int      TrailDistancePts       = 15;     // SL distance behind the price (points)
+input int      TrailStepPoints        = 1;      // Move again every (points)
+
 input group "=== Entry ==="
 input ENUM_TIMEFRAMES InpTimeframe   = PERIOD_M5;  // Timeframe
 input int      InpMAPeriod           = 20;     // Moving average period
@@ -39,7 +49,7 @@ input double   InpRSISellMax          = 45.0;   // SELL needs RSI at most
 input double   InpSidewaysPoints      = 3.0;    // MA20 slope under this (points) = sideways
 
 input group "=== Account guards ==="
-input double   InpDailyLossPercent   = 5.0;    // Daily loss limit (% of balance)
+input double   InpDailyLossPercent   = 0.0;    // Daily loss limit (% of balance, 0 = off)
 input int      InpSlippagePoints     = 30;     // Max slippage (points, market execution)
 input long     InpMagic               = 20261211; // Magic number
 input string   InpLogFile             = "XAU_PipScalper_log.csv"; // Trade log file in MQL5/Files
@@ -243,6 +253,69 @@ void ManageTrailing()
 }
 
 //+------------------------------------------------------------------+
+//| The operator's tight trail: the stop follows the price from fifteen |
+//| points of profit and stays fifteen points behind it, moving again  |
+//| on every point, so a trade is banked instead of given back. The    |
+//| distance never sits inside what the broker accepts: it grows past  |
+//| the spread plus the symbol's stop level plus two points.          |
+//+------------------------------------------------------------------+
+void RunTightTrailing(ulong magicNumber)
+{
+   if(!EnableTightTrail) return;
+
+   double point     = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
+   int    digits    = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
+   long   stopLevel = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   double ask       = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double bid       = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double spreadPts = (ask - bid) / point;
+
+   // Jarak minimal aman agar tidak ditolak broker (Spread + StopLevel + buffer 2 poin)
+   double minAllowedPts = MathMax((double)TrailDistancePts, spreadPts + stopLevel + 2.0);
+   double trailDist     = minAllowedPts * point;
+   double startDist     = TrailStartPoints * point;
+   double stepDist      = TrailStepPoints * point;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(!PositionSelectByTicket(ticket)) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if(magicNumber != 0 && PositionGetInteger(POSITION_MAGIC) != magicNumber) continue;
+
+      long   type      = PositionGetInteger(POSITION_TYPE);
+      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curSL     = PositionGetDouble(POSITION_SL);
+      double curTP     = PositionGetDouble(POSITION_TP);
+
+      if(type == POSITION_TYPE_BUY)
+      {
+         // Harga naik: geser SL merapat di bawah Bid
+         if(bid - openPrice >= startDist)
+         {
+            double newSL = NormalizeDouble(bid - trailDist, digits);
+            if(newSL > openPrice && (curSL == 0.0 || newSL - curSL >= stepDist))
+            {
+               trade.PositionModify(ticket, newSL, curTP);
+            }
+         }
+      }
+      else if(type == POSITION_TYPE_SELL)
+      {
+         // Harga turun: geser SL merapat di atas Ask
+         if(openPrice - ask >= startDist)
+         {
+            double newSL = NormalizeDouble(ask + trailDist, digits);
+            if(newSL < openPrice && (curSL == 0.0 || curSL - newSL >= stepDist))
+            {
+               trade.PositionModify(ticket, newSL, curTP);
+            }
+         }
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
 //| A loss of one closed position makes the next one a martingale      |
 //| step; a win resets it to the base. Nothing past level 2.          |
 //+------------------------------------------------------------------+
@@ -340,7 +413,8 @@ void OnTick()
    // the daily loss limit is measured on equity, so floating loss counts too
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
    double lossLimit = g_dayStartBalance * InpDailyLossPercent / 100.0;
-   if(!g_haltedToday && (g_dayStartBalance - equity) >= lossLimit)
+   // 0 turns the daily guard off: the operator keeps the book running all day
+   if(InpDailyLossPercent > 0 && !g_haltedToday && (g_dayStartBalance - equity) >= lossLimit)
    {
       g_haltedToday = true;
       PrintFormat("daily loss limit %.2f reached (equity %.2f from %.2f) - "
@@ -348,6 +422,9 @@ void OnTick()
    }
 
    ManageTrailing();
+   // the tight trail runs after the wide one: it always sits closer, so the
+   // wide trail can never loosen a stop this one has already pulled up
+   RunTightTrailing(InpMagic);
 
    // one order per closed bar at most
    datetime barTime = (datetime)SeriesInfoInteger(_Symbol, InpTimeframe, SERIES_LASTBAR_DATE);

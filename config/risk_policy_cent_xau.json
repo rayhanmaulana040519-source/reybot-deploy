@@ -8,12 +8,12 @@
   "account": {
     "reference_equity_usc": "404.85",
     "max_open_positions": 1,
-    "max_total_lots": "0.01",
+    "max_total_lots": "0.04",
     "allow_layering": false
   },
   "position": {
     "fixed_lots": "0.01",
-    "max_lots": "0.01",
+    "max_lots": "0.04",
     "magic": 20261210,
     "deviation_points": 40
   },
@@ -35,20 +35,30 @@
     "rsi_bounce_sell_min": 100,
     "min_push_ratio": 0,
     "min_rejection_wick": 0,
-    "close_on_opposite_candle": false
+    "close_on_opposite_candle": false,
+    "momentum_entry": true,
+    "momentum_body_ratio": 0.25,
+    "reverse_exit": true,
+    "reverse_exit_body_ratio": 0.35
   },
   "guards": {
-    "max_spread_points": 48,
-    "hard_stop_points": { "min": 900, "max": 900 },
-    "take_profit_points": { "min": 2400, "max": 2400 },
+    "max_spread_points": 60,
+    "cooldown_after_loss_seconds": 0,
+    "cooldown_between_entries_seconds": 0,
+    "hard_stop_points": { "min": 300, "max": 300 },
+    "take_profit_points": { "min": 20, "max": 20 },
     "breakeven_at_points": 40,
     "breakeven_offset_points": 25,
     "trailing_start_points": 225,
     "trailing_distance_points": 150,
+    "tight_trail_start_points": 15,
+    "tight_trail_distance_points": 15,
+    "tight_trail_step_points": 1,
     "hold_limit_seconds": 9000,
-    "daily_loss_cap_usc": 160,
-    "equity_floor_pct": 25,
-    "max_trades_per_day": 20,
+    "daily_loss_cap_usc": 0,
+    "daily_caps_note": "SWITCHED OFF by the operator on 2026-12-09: no daily loss cap, no daily trade cap and no equity floor, so the book trades every day and the money may run out - which the operator accepted in words. The spread guard and the one-position cap still stand. THE PROFIT LADDER: after each winning close the next entry is one step bigger, 0.01 up to 0.04, and one losing close puts it back to 0.01.",
+    "equity_floor_pct": 0,
+    "max_trades_per_day": 0,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {

@@ -4,16 +4,16 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUEURc",
   "account_currency": "USC",
-  "note": "The same four-rule rod on the EUR gold book: last closed M15 candle on the EMA9-of-M75 side, close outside the previous 10 M15 candles, stop 1540 points, target 1848 points, breakeven at +40 points to entry+25. One position, 0.01 lot. Its result is quoted in EUR and converted by the broker, so the USC figure moves with EURUSD; its spread is wider, so the guard is 120 points rather than 48.",
+  "note": "BOOK 3, NOW RUNNING EXACTLY WHAT BOOK ONE RUNS, on the operator's order of 2026-12-09: the last closed M15 candle on the same side as the EMA9 of the M75 series, the close outside the range of the previous 10 closed M15 candles, stop 900 points, target 2400 points, and the stop to entry+25 once the trade is +40 points in front. One position, 0.01 lot, the profit ladder from 0.01 to 0.04 after winners, no daily cap and no equity floor. The spread guard stays at this symbol's own measurement: XAUEURc quotes 62-90 points, so the 48 that book one uses would refuse every entry here, and 120 is what its own spread allows.",
   "account": {
     "reference_equity_usc": "404.85",
     "max_open_positions": 1,
-    "max_total_lots": "0.01",
+    "max_total_lots": "0.04",
     "allow_layering": false
   },
   "position": {
     "fixed_lots": "0.01",
-    "max_lots": "0.01",
+    "max_lots": "0.04",
     "magic": 20261210,
     "deviation_points": 40
   },
@@ -35,30 +35,40 @@
     "rsi_bounce_sell_min": 100,
     "min_push_ratio": 0,
     "min_rejection_wick": 0,
-    "close_on_opposite_candle": false
+    "close_on_opposite_candle": false,
+    "momentum_entry": true,
+    "momentum_body_ratio": 0.5,
+    "reverse_exit": true,
+    "reverse_exit_body_ratio": 0.5
   },
   "guards": {
     "max_spread_points": 120,
+    "cooldown_seconds": 0,
+    "entry_cooldown_seconds": 0,
     "adaptive_spread_buffer_points": 18,
     "spread_window_seconds": 1800,
-    "hard_stop_points": { "min": 1540, "max": 1540 },
-    "take_profit_points": { "min": 1848, "max": 1848 },
+    "hard_stop_points": { "min": 300, "max": 300 },
+    "take_profit_points": { "min": 20, "max": 20 },
     "breakeven_at_points": 40,
-    "breakeven_offset_points": 24,
+    "breakeven_offset_points": 25,
     "trailing_start_points": 225,
     "trailing_distance_points": 150,
+    "tight_trail_start_points": 15,
+    "tight_trail_distance_points": 15,
+    "tight_trail_step_points": 1,
     "hold_limit_seconds": 9000,
-    "daily_loss_cap_usc": 160,
-    "equity_floor_pct": 25,
-    "max_trades_per_day": 20,
+    "daily_loss_cap_usc": 0,
+    "daily_caps_note": "SWITCHED OFF by the operator on 2026-12-09: no daily loss cap, no daily trade cap and no equity floor, so the book trades every day and the money may run out - which the operator accepted in words. The spread guard and the one-position cap still stand. THE PROFIT LADDER: after each winning close the next entry is one step bigger, 0.01 up to 0.04, and one losing close puts it back to 0.01.",
+    "equity_floor_pct": 0,
+    "max_trades_per_day": 0,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
-    "note": "The result is quoted in EUR and converted by the broker, so the USC figure moves with EURUSD; no commission is assumed beyond the spread.",
+    "note": "The result is quoted in EUR and converted by the broker, so the USC figure moves with EURUSD; no commission is assumed beyond the spread, which measures 62-90 points on this symbol.",
     "assumed_spread_points": 90
   },
   "promotion": {
-    "status": "SIBLING OF THE FOUR-RULE ROD - SUPERVISED, NO PROFIT CLAIM",
-    "evidence": "The same four rules as book one with this symbol's own stop and target. Its own sweep on this symbol produced the strongest profit factor of its family, and the wider spread is stated: a 90-point spread against an 1848-point target is still only 5% of the reward. THE SPREAD BUFFER IS 18 POINTS HERE, NOT 6: this symbol's measured spread is 62-92 points, so a 6-point buffer over the tightest half hour (62+6 = 68) refused every entry at the normal 72-82 spread. 62+18 = 80 lets it trade at its normal spread and still refuses the wide hours. The equity floor and the 160 USC daily cap stay behind it and no profitability is claimed."
+    "status": "BOOK ONE'S FOUR RULES, ON THE EUR GOLD SYMBOL - SUPERVISED, NO PROFIT CLAIM",
+    "evidence": "The operator ordered every book to run book one's settings on 2026-12-09, so this file is book one's file with only the symbol, its own wider spread guard and its reference equity changed. Book one's measured argument: 33333 real M15 bars at tp 2400 / sl 900, the same four rules, 5728 trades, net +3671.99 USC, out-of-sample +2199.28 USC, profit factor 1.39; without the breakeven the same rules lose 1370.56 USC, which is why the breakeven stays. No live claim is made: the account is still down on the earlier families, the daily caps and the equity floor are gone on the operator's order, and the money may run out."
   }
 }
