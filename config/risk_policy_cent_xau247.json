@@ -8,12 +8,12 @@
   "account": {
     "reference_equity_usc": "405.85",
     "max_open_positions": 3,
-    "max_total_lots": "0.50",
+    "max_total_lots": "0.10",
     "allow_layering": false
   },
   "position": {
     "fixed_lots": "0.01",
-    "max_lots": "0.50",
+    "max_lots": "0.10",
     "use_money_management": true,
     "risk_percent": 2.0,
     "magic": 20261210,

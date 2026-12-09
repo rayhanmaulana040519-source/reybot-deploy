@@ -13,7 +13,7 @@ input group "=== Money ==="
 input double   InpBaseLot            = 0.01;   // Base lot
 input bool     InpUseMoneyManagement  = true;   // Size the lot from the balance
 input double   InpRiskPercent        = 2.0;    // Max risk per trade (% of balance)
-input double   InpMaxLotPerTrade      = 0.50;   // Hard lot cap per order
+input double   InpMaxLotPerTrade      = 0.10;   // Hard lot cap per order (gentle)
 
 input group "=== Pips (1 pip = 10 points on XAUUSD) ==="
 input double   InpTakeProfitPips      = 12.0;   // Take profit (pips)
