@@ -1651,11 +1651,14 @@ def run_cycle(policy: Policy, store: Store, armed: bool,
             ai_action = str((ai or {}).get("action") or "")
             ai_conf = float((ai or {}).get("confidence") or 0)
             weakening = (peak - basket) >= policy.basket_giveback_usc
-            if basket >= policy.basket_target_usc and weakening:
-                log("ok", f"basket bank — +{basket:.2f} USC peaked at +{peak:.2f} and "
-                          f"gave back {peak - basket:.2f} · closing the whole book")
+            # a book may bank on the target alone, without waiting for the
+            # giveback: that is the hard basket take profit
+            hard_basket = bool(policy.raw.get("guards", {}).get("basket_close_without_giveback", False))
+            if basket >= policy.basket_target_usc and (hard_basket or weakening):
+                log("ok", f"basket TP — +{basket:.2f} USC of +{policy.basket_target_usc:.2f} "
+                          f"(peak +{peak:.2f}) · closing the whole book")
                 for position in MT5.positions_get(symbol=policy.symbol) or []:
-                    close_position(policy, position, "BASKET_BANK", store)
+                    close_position(policy, position, "BASKET_TP", store)
                 book = open_book(policy)
             elif ai_action == "CLOSE_ALL" and ai_conf >= 60 and not passive_brain:
                 log("ok", f"AI close-all — {ai.get('reason', '')}")

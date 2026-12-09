@@ -39,6 +39,9 @@
   },
   "guards": {
     "max_spread_points": 48,
+    "adaptive_spread_buffer_points": 6,
+    "basket_target_usc": 24.58,
+    "basket_close_without_giveback": true,
     "hard_stop_points": { "min": 1536, "max": 1536 },
     "take_profit_points": { "min": 2458, "max": 2458 },
     "breakeven_at_points": 40,
@@ -56,7 +59,7 @@
     "assumed_spread_points": 40
   },
   "promotion": {
-    "status": "SIBLING OF THE FOUR-RULE ROD - SUPERVISED, NO PROFIT CLAIM",
-    "evidence": "The same four rules as book one with this symbol's own stop and target. Its sibling set was measured on this symbol's history around a 1.35 profit factor, and its own smaller sample is stated: it is a sibling, not an equal. The weekend holding risk is real and is stated rather than hidden, and the equity floor and the 160 USC daily cap stay behind it."
+    "status": "SIBLING OF THE FOUR-RULE ROD WITH A HARD BASKET TARGET - SUPERVISED, NO PROFIT CLAIM",
+    "evidence": "The same four rules as book one with this symbol's own stop and target, plus the operator's own MQL5 snippet: when the summed floating profit of the whole book reaches its target (24.58 USC = 2458 points on 0.01 lot at contract 1.0) every position is closed at once, without waiting for a giveback from the peak. That is the hard break-even net he asked for: the version before it waited for 0.30 USC of giveback, which let a winning book round-trip back to breakeven. The weekend holding risk is stated rather than hidden, and the 160 USC daily cap and the 25% equity floor stay behind it. No profitability is claimed."
   }
 }
