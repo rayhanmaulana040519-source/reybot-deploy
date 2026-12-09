@@ -300,23 +300,24 @@ The implementation plan, data catalog, risk policy, and acceptance matrix now ex
   `trade_allowed` is false, so no order would be accepted; `MT5_LIVE_ARMED`
   stays `false` in `run-mt5.ps1` until the operator funds the account and arms
   it. Nothing has been traded.
-- 2026-12-09 18:15 — **the operator ordered only the `USDSGDc` book to run.**
-  `MT5_BOOKS` in `src/execution/windows/run-mt5.ps1` carries one entry
-  (`USDSGDc`, `risk_policy_cent_usdsgd.json`, `mt5-state-usdsgd.json`,
-  `brain:true`); the other three are kept as comments so switching back is one
-  edit. `MT5_SYMBOL` and `MT5_POLICY_PATH` are also set **after** `mt5.env` is
-  read, because that file carried `MT5_SYMBOL=XAUUSDc` and the boot line named a
-  symbol the terminal no longer trades. The other three books were stopped only
-  after the account read **0 open positions** (18:08), so none was left
-  unmanaged; the three state files stay in the share.
+- 2026-12-09 18:20 — **the operator ordered the `USDSGDc` book deleted, not run.**
+  `MT5_BOOKS` in `src/execution/windows/run-mt5.ps1` carries the three gold
+  books again (`XAUUSDc`, `XAUUSD247c`, `XAUEURc`); the USDSGD entry is gone
+  with `config/risk_policy_cent_usdsgd.json` and its state file, and the copy in
+  the guest's `C:\REYBOT` was deleted too. `MT5_SYMBOL`/`MT5_POLICY_PATH` are
+  set after `mt5.env` is read, so the gold symbol that file carries wins over
+  anything stale. Before the adapter was stopped, the one open USDSGDc trade was
+  closed at market (`retcode 10009`), so no position is left without a book:
+  the account reads balance 90.44 / equity 90.44 USC afterwards, with **0 open
+  positions**. The earlier 18:15 note below is superseded by this one.
 - Observed after the switch (guest log and a read-only MT5 report): the boot
-  line reads `USDSGDc · digits 5 · point 1e-05`, one `python.exe` adapter runs,
-  the book holds one SELL 0.02 at 1.29173 with no SL/TP (its policy has no
-  per-position stop and banks the basket at +20 USC), the measured spread is 157
-  points against the 260 guard, and the account reads balance 93.04 / equity
-  90.57 USC. This supersedes the `balance 0.0`, `MT5_LIVE_ARMED false` and
-  "nothing has been traded" lines above: the account is funded, `mt5.env` arms
-  the adapter (`MT5_LIVE_ARMED=true`) and positions have opened and closed.
-  The orders on the three stopped books were closed before the switch and their
-  P&amp;L is real; the settings that produced it (no daily cap, no equity floor,
-  no stop) are the operator's own and are not a claim of an edge.
+  line reads `XAUUSDc · digits 2 · point 0.01`, one `python.exe` adapter runs,
+  the spread guards read 34-62 points on the gold books against 48/60/120, and
+  the account has no open position. This supersedes the `balance 0.0`,
+  `MT5_LIVE_ARMED false` and "nothing has been traded" lines above: the
+  account is funded, `mt5.env` arms the adapter (`MT5_LIVE_ARMED=true`) and
+  positions have opened and closed. Their P&amp;L is real; the settings that
+  produced it (no daily cap, no equity floor, no stop) are the operator's own and
+  are not a claim of an edge.
+- 2026-12-09 18:15 — (superseded) the operator's earlier order that only the
+  `USDSGDc` book runs; that reading was wrong.

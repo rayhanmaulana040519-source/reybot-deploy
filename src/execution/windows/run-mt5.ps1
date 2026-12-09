@@ -22,19 +22,15 @@ $share = '\\host.lan\Data'
 
 $env:REYBOT_STATE_DIR = $share
 $env:PYTHONUTF8 = '1'
-# the same single book for the process-wide defaults, so a log line or a legacy
-# path never names a symbol this terminal no longer trades
-$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_usdsgd.json'
-$env:MT5_SYMBOL = 'USDSGDc'
+# the single-book defaults follow the first book this terminal trades
+$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
+$env:MT5_SYMBOL = 'XAUUSDc'
 $env:MT5_LIVE_ARMED = 'false'
 
-# One book on this terminal for now, on the operator's order of 2026-12-09:
-# USDSGDc only. The other three are kept here so switching back is one edit,
-# not a rewrite.
-#   {"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true}
-#   {"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":true}
-#   {"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":true}
-$env:MT5_BOOKS = '[{"symbol":"USDSGDc","policy":"C:\\REYBOT\\risk_policy_cent_usdsgd.json","state":"mt5-state-usdsgd.json","brain":true}]'
+# Three books on this terminal: the USDSGDc book was removed on the operator's
+# order of 2026-12-09. Its policy and state file are gone too; the three gold
+# books run book one's four rules on their own symbol.
+$env:MT5_BOOKS = '[{"symbol":"XAUUSDc","policy":"C:\\REYBOT\\risk_policy_cent_xau.json","state":"mt5-state.json","brain":true},{"symbol":"XAUUSD247c","policy":"C:\\REYBOT\\risk_policy_cent_xau247.json","state":"mt5-state-247.json","brain":true},{"symbol":"XAUEURc","policy":"C:\\REYBOT\\risk_policy_cent_xaueur.json","state":"mt5-state-xaueur.json","brain":true}]'
 
 if (-not (Test-Path $share)) {
   & net use $share /persistent:yes 2>&1 | Out-Null
@@ -57,10 +53,11 @@ if (Test-Path $envFile) {
 }
 
 # the policy document is copied beside the adapter, so a restart needs nothing
-# mt5.env carries the terminal's login and the arm line, but it also carried the
-# gold symbol: the single book's symbol is set after that file, so it wins
-$env:MT5_SYMBOL = 'USDSGDc'
-$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_usdsgd.json'
+# mt5.env carries the terminal's login and the arm line; the process-wide
+# default symbol is set after that file so it is the first book, not the gold
+# symbol that file happened to carry
+$env:MT5_SYMBOL = 'XAUUSDc'
+$env:MT5_POLICY_PATH = Join-Path $root 'risk_policy_cent_xau.json'
 $policy = Join-Path $root 'risk_policy_cent_xau.json'
 if (-not (Test-Path $policy)) { Copy-Item (Join-Path $share 'risk_policy_cent_xau.json') -Destination $policy -Force }
 
