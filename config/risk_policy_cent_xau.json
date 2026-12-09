@@ -4,12 +4,12 @@
   "venue": "MT5_HFM_CENT",
   "symbol": "XAUUSDc",
   "account_currency": "USC",
-  "note": "XAU SafeScalper v1.30 — the operator's own MQL5 design, ported one to one to all three books on 2026-12-09: fixed 0.01 lot, at most 2 open trades, hard stop 110 points, quick target 65 points, breakeven at +35 locking entry+8, spread guard 52, 20-second cooldown, and an account-level daily loss cap of 35 USC that closes the book and stops the day. Entry needs the EMA(8)/EMA(21) trend agreement plus a solid last M1 candle (range >= 50 points, body >= 45%) and RSI(7) inside 52-72 for a BUY, 28-48 for a SELL.",
+  "note": "Wide-target M15 family restored on 2026-12-09, the only family that survived the out-of-sample grid on 515 days of real HFM data. One position, 0.01 lot, hard stop 900 points (9.00 USC at contract 1.0), target 2400 points (24.00 USC), breakeven at +50 points locking entry+25, trailing from +225 points over 150. A 40-point spread is under 2% of the target here, which is the whole reason this family survives where the 65-point scalpers did not. No profitability is claimed: the account is down 25.6% and this is a supervised attempt to recover on the measured family, with the daily cap and the equity floor still enforced.",
   "account": {
-    "reference_equity_usc": "543.0",
-    "approx_idr_reference": "88300",
-    "max_open_positions": 2,
-    "max_total_lots": "0.02",
+    "reference_equity_usc": "403.85",
+    "approx_idr_reference": "65660",
+    "max_open_positions": 1,
+    "max_total_lots": "0.01",
     "allow_layering": false
   },
   "position": {
@@ -19,43 +19,50 @@
     "deviation_points": 40
   },
   "strategy": {
-    "mode": "SAFESCALPER",
-    "version": "XAU SafeScalper v1.30",
+    "mode": "PREDICT",
+    "version": "M15_WIDE_TARGET_TREND_TRIGGER",
     "direction": "BOTH",
-    "entry_timeframe": "1m",
-    "ema_fast": 8,
-    "ema_slow": 21,
+    "entry_timeframe": "15m",
+    "min_atr_points": 20,
+    "m1_fast_ema": 9,
+    "m5_fast_ema": 9,
+    "m5_slow_ema": 21,
+    "m5_require_cross": true,
+    "min_body_ratio": 0.3,
+    "breakout_bars": 10,
     "rsi_period": 7,
     "rsi_buy_min": 52,
-    "rsi_buy_max": 72,
-    "rsi_sell_min": 28,
     "rsi_sell_max": 48,
-    "min_candle_range_points": 50,
-    "min_body_ratio": 0.45,
+    "rsi_overbought": 85,
+    "rsi_oversold": 15,
+    "rsi_bounce_buy_max": 30,
+    "rsi_bounce_sell_min": 70,
+    "min_rejection_wick": 0.5,
     "close_on_opposite_candle": false
   },
   "guards": {
-    "max_spread_points": 52,
+    "max_spread_points": 48,
     "blocked_hours_server": [0, 19],
-    "hard_stop_points": { "min": 110, "max": 110 },
-    "take_profit_points": { "min": 65, "max": 65 },
-    "breakeven_at_points": 35,
-    "breakeven_offset_points": 8,
-    "trailing_start_points": 999999,
-    "trailing_distance_points": 0,
-    "hold_limit_seconds": 999999,
-    "cooldown_between_entries_seconds": 20,
-    "daily_loss_cap_usc": 35,
+    "hard_stop_points": { "min": 900, "max": 900 },
+    "take_profit_points": { "min": 2400, "max": 2400 },
+    "breakeven_at_points": 50,
+    "breakeven_offset_points": 25,
+    "trailing_start_points": 225,
+    "trailing_distance_points": 150,
+    "hold_limit_seconds": 9000,
+    "cooldown_between_entries_seconds": 0,
+    "cooldown_after_loss_seconds": 3600,
+    "daily_loss_cap_usc": 160,
     "equity_floor_pct": 25,
-    "max_trades_per_day": 200,
+    "max_trades_per_day": 20,
     "fail_closed_on_stale_tick_seconds": 15
   },
   "fees": {
-    "note": "HFM cent spread is the only cost modelled here; the measured spread on XAUUSDc is 34-40 points and no commission is assumed.",
-    "assumed_spread_points": 36
+    "note": "HFM cent spread is the only cost modelled here; the measured spread on XAUUSDc is 34-48 points and no commission is assumed. Against a 2400-point target that cost is 1.4-2% of the reward, which is why this family survives where the 65-point target did not.",
+    "assumed_spread_points": 40
   },
   "promotion": {
-    "status": "OPERATOR DESIGNED — SAFESCALPER v1.30, NO TRACK RECORD",
-    "evidence": "Deployed 2026-12-09 on the operator's own MQL5 design (XAU_SafeScalper_v1.30.mq5), ported one to one and applied to all three books as ordered. The EA carries its own protections the operator wrote: hard stop 110 points, quick target 65, breakeven at +35 locking +8, spread 52, 20-second cooldown and an account-level 35 USC daily loss cap with an automatic close-and-stop. No backtest of this exact design has been run — it is deployed on the operator's order to be watched, with the 25% equity-floor auto-disarm behind it."
+    "status": "OUT-OF-SAMPLE SURVIVOR — SUPERVISED RECOVERY ATTEMPT",
+    "evidence": "The operator chose this family on 2026-12-09 after the SafeScalper and the M1 families lost 139.15 USC (25.6%). It is the same family the 768-configuration grid promoted out of 515 days of real HFM data: net +3062.66 USC, out-of-sample +1558.31 USC, profit factor 1.32-1.41 on about 6000 trades, against every M1 configuration losing out-of-sample. The 8 nearest trades of the live record are ALL losses, so this is not a profit claim: it is the strongest measured family, run small, with the 160 USC daily cap and the 25% equity-floor auto-disarm behind it."
   }
 }
